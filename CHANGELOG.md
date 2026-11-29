@@ -7,6 +7,8 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 
 ## [Unreleased]
 
+## [0.35.1] - 2026-11-29
+
 ### Fixed
 - `tauri-kit-locale`: `pick` no longer matches across scripts when it falls back to the language alone — a person
   whose system says `zh-TW`, `zh-HK`, `zh-MO` or `zh-Hant` is not handed an app's `zh-Hans`, nor `zh-CN` an app's
@@ -1113,6 +1115,7 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 - `tauri-kit-sidecar`: bundled helper processes without a console window, stopped together with
   everything they start, with readiness waits that notice a crash.
 
+[0.35.1]: https://github.com/iyulab/tauri-kit/compare/v0.35.0...v0.35.1
 [0.35.0]: https://github.com/iyulab/tauri-kit/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/iyulab/tauri-kit/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/iyulab/tauri-kit/compare/v0.32.1...v0.33.0
