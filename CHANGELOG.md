@@ -7,6 +7,12 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 
 ## [Unreleased]
 
+### Fixed
+- `tauri-kit-locale`: `pick` no longer matches across scripts when it falls back to the language alone — a person
+  whose system says `zh-TW`, `zh-HK`, `zh-MO` or `zh-Hant` is not handed an app's `zh-Hans`, nor `zh-CN` an app's
+  `zh-Hant`; the next preferred language is tried instead. The script is the tag's own subtag or, for Chinese, the
+  one its region implies. A shipped plain `zh` is still found by name.
+
 ## [0.35.0] - 2026-11-26
 
 ### Added

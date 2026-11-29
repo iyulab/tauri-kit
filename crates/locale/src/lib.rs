@@ -38,7 +38,10 @@ pub fn preferred_languages() -> Vec<String> {
 ///
 /// For each preferred language in turn: the available language that is the same tag, or the tag
 /// with its last parts dropped (`zh-Hant-TW` → `zh-Hant` → `zh`, RFC 4647 lookup); then one that
-/// differs only after the language (`ko` fits `ko-KR`). Case does not matter.
+/// differs only after the language (`ko` fits `ko-KR`) — unless the two are written in different
+/// scripts: `zh-TW` does not fit `zh-Hans`, nor `zh-CN` fit `zh-Hant`, because a reader of one
+/// cannot be handed the other. The script is the tag's own (`sr-Latn`) or, for Chinese, the one its
+/// region implies (`TW` · `HK` · `MO` → `Hant`, otherwise `Hans`). Case does not matter.
 pub fn pick<'a, S: AsRef<str>>(preferred: &[S], available: &[&'a str]) -> Option<&'a str> {
     for wanted in preferred {
         let wanted = wanted.as_ref();
@@ -53,10 +56,14 @@ pub fn pick<'a, S: AsRef<str>>(preferred: &[S], available: &[&'a str]) -> Option
             }
         }
         let language = primary(wanted);
-        if let Some(found) = available
-            .iter()
-            .find(|a| primary(a).eq_ignore_ascii_case(language))
-        {
+        let writes = script(wanted);
+        if let Some(found) = available.iter().find(|a| {
+            primary(a).eq_ignore_ascii_case(language)
+                && match (writes, script(a)) {
+                    (Some(w), Some(s)) => w.eq_ignore_ascii_case(s),
+                    _ => true,
+                }
+        }) {
             return Some(found);
         }
     }
@@ -65,6 +72,27 @@ pub fn pick<'a, S: AsRef<str>>(preferred: &[S], available: &[&'a str]) -> Option
 
 fn primary(tag: &str) -> &str {
     tag.split('-').next().unwrap_or(tag)
+}
+
+/// The script a tag is written in: its own script subtag (four letters, `Hant`), or for Chinese the
+/// one its region implies (CLDR likely subtags). `None` when the tag does not say and nothing is implied.
+fn script(tag: &str) -> Option<&str> {
+    let mut parts = tag.split('-');
+    let language = parts.next()?;
+    let rest: Vec<&str> = parts.collect();
+    if let Some(own) = rest
+        .iter()
+        .find(|p| p.len() == 4 && p.chars().all(|c| c.is_ascii_alphabetic()))
+    {
+        return Some(own);
+    }
+    if !language.eq_ignore_ascii_case("zh") {
+        return None;
+    }
+    let traditional = rest
+        .iter()
+        .any(|p| ["TW", "HK", "MO"].iter().any(|r| p.eq_ignore_ascii_case(r)));
+    Some(if traditional { "Hant" } else { "Hans" })
 }
 
 /// A BCP 47 tag from what a platform hands over: `ko_KR.UTF-8@euro` → `ko-KR`. `None` for no language
@@ -219,6 +247,36 @@ mod tests {
         );
         assert_eq!(pick(&["fr-FR"], &shipped), None);
         assert_eq!(pick::<&str>(&[], &shipped), None);
+    }
+
+    #[test]
+    fn a_chinese_reader_is_not_handed_the_other_script() {
+        let simplified = ["en", "zh-Hans"];
+        assert_eq!(pick(&["zh-CN"], &simplified), Some("zh-Hans"));
+        assert_eq!(pick(&["zh"], &simplified), Some("zh-Hans"));
+        assert_eq!(pick(&["zh-SG"], &simplified), Some("zh-Hans"));
+        for traditional in ["zh-TW", "zh-HK", "zh-MO", "zh-Hant", "zh-Hant-TW"] {
+            assert_eq!(pick(&[traditional], &simplified), None, "{traditional}");
+        }
+        assert_eq!(
+            pick(&["zh-TW", "en-US"], &simplified),
+            Some("en"),
+            "the next preference instead"
+        );
+        let traditional = ["en", "zh-Hant"];
+        assert_eq!(pick(&["zh-HK"], &traditional), Some("zh-Hant"));
+        assert_eq!(pick(&["zh-CN"], &traditional), None);
+        assert_eq!(
+            pick(&["zh-TW"], &["zh"]),
+            Some("zh"),
+            "an app that ships one Chinese for all is asked for it by name"
+        );
+        assert_eq!(pick(&["sr-Latn-RS"], &["sr-Cyrl"]), None);
+        assert_eq!(
+            pick(&["sr-RS"], &["sr-Cyrl"]),
+            Some("sr-Cyrl"),
+            "no script said"
+        );
     }
 
     #[test]
