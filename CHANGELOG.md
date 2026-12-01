@@ -7,6 +7,11 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 
 ## [Unreleased]
 
+### Changed
+- `tauri-kit-watch`: takes `notify` 9 (was 8.2). No API change in this crate; the full test suite passes on macOS,
+  and the Windows target builds clean. `notify` 9 brings in `xxhash-rust` (BSL-1.0) and `objc2-core-services`
+  (macOS) and drops the `fsevent-sys` and older `windows-sys` 0.60 lines.
+
 ## [0.35.1] - 2026-11-29
 
 ### Fixed
