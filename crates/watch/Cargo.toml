@@ -10,7 +10,7 @@ keywords = ["tauri", "watch", "notify", "file", "desktop"]
 categories = ["filesystem"]
 
 [dependencies]
-notify = "8.2"
+notify = "9"
 tauri-kit-fs = { path = "../fs", version = "0.35.1" }
 
 [dev-dependencies]
