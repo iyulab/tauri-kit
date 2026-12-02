@@ -7,6 +7,8 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 
 ## [Unreleased]
 
+## [0.35.2] - 2026-12-02
+
 ### Changed
 - `tauri-kit-watch`: takes `notify` 9 (was 8.2). No API change in this crate; the full test suite passes on macOS,
   and the Windows target builds clean. `notify` 9 brings in `xxhash-rust` (BSL-1.0) and `objc2-core-services`
@@ -1121,6 +1123,7 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 - `tauri-kit-sidecar`: bundled helper processes without a console window, stopped together with
   everything they start, with readiness waits that notice a crash.
 
+[0.35.2]: https://github.com/iyulab/tauri-kit/compare/v0.35.1...v0.35.2
 [0.35.1]: https://github.com/iyulab/tauri-kit/compare/v0.35.0...v0.35.1
 [0.35.0]: https://github.com/iyulab/tauri-kit/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/iyulab/tauri-kit/compare/v0.33.0...v0.34.0
