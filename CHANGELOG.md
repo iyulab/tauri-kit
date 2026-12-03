@@ -7,6 +7,12 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 
 ## [Unreleased]
 
+### Fixed
+- `tauri-kit-webview` `pick` (Windows): the first click picks when the pointer was already resting on the element as
+  picking turned on. The browser's inspect mode picks on a mouse down only after a mouse move made while it is on, so a
+  pointer that came to rest while `start` was on its way had no such move and its first click only highlighted. Once the
+  mode is on, `start` now sends a move at where the pointer rests (when it is over the web view).
+
 ## [0.35.2] - 2026-12-02
 
 ### Changed
