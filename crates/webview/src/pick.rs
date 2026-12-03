@@ -549,9 +549,22 @@ mod mac {
     }
 }
 
+/// A point in a window's client pixels as the page's CSS pixels, when it is inside the web view's
+/// `bounds` (left, top, right, bottom — in the same client pixels); `scale` is device pixels per CSS
+/// pixel (the display's scale times the page's zoom).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn css_point(point: (i32, i32), bounds: (i32, i32, i32, i32), scale: f64) -> Option<(f64, f64)> {
+    let (x, y) = point;
+    let (left, top, right, bottom) = bounds;
+    if x < left || y < top || x >= right || y >= bottom || scale <= 0.0 {
+        return None;
+    }
+    Some((f64::from(x - left) / scale, f64::from(y - top) / scale))
+}
+
 #[cfg(windows)]
 mod windows_pick {
-    use super::{element_of, Event, Limits, Look, DESCRIBE};
+    use super::{css_point, element_of, Event, Limits, Look, DESCRIBE};
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
     use std::rc::Rc;
@@ -704,12 +717,63 @@ mod windows_pick {
         );
         call(&core, "DOM.enable", serde_json::json!({}), |_| {});
         call(&core, "Overlay.enable", serde_json::json!({}), |_| {});
-        call(&core, "Overlay.setInspectMode", inspect, |_| {});
+        // The inspect tool picks on a mouse down only once a mouse move *after* this call told it
+        // which node is under the pointer (Blink's `SearchingForNodeTool::HandleMouseDown` reads the
+        // node its `HandleMouseMove` stored). A pointer that came to rest before picking was on —
+        // the person moved to the element while the call was on its way — has no such move, so its
+        // first click only highlighted. Once the mode is on, a move at where the pointer rests stands
+        // in for that move.
+        let resting = (core.clone(), controller.clone());
+        call(&core, "Overlay.setInspectMode", inspect, move |done| {
+            if done.is_ok() {
+                if let Some((x, y)) = pointer_in(&resting.1) {
+                    let moved = serde_json::json!({ "type": "mouseMoved", "x": x, "y": y });
+                    call(&resting.0, "Input.dispatchMouseEvent", moved, |_| {});
+                }
+            }
+        });
         // SAFETY: as above.
         let _ = unsafe {
             controller.MoveFocus(webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)
         };
         Ok(())
+    }
+
+    /// Where the pointer rests, in the page's CSS pixels — `None` when it is not over the web view.
+    fn pointer_in(controller: &ICoreWebView2Controller) -> Option<(f64, f64)> {
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller3;
+        use windows::Win32::Foundation::{HWND, RECT};
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+        let (mut parent, mut bounds, mut zoom) = (HWND::default(), RECT::default(), 1.0f64);
+        let mut point = POINT { x: 0, y: 0 };
+        // SAFETY: COM and plain window calls on the caller's live web view and its window, on its thread.
+        unsafe {
+            controller.ParentWindow(&mut parent).ok()?;
+            controller.Bounds(&mut bounds).ok()?;
+            let _ = controller.ZoomFactor(&mut zoom);
+            if GetCursorPos(&mut point) == 0 || ScreenToClient(parent.0 as _, &mut point) == 0 {
+                return None;
+            }
+        }
+        let scale = controller
+            .cast::<ICoreWebView2Controller3>()
+            .ok()
+            .and_then(|c| {
+                let mut scale = 1.0f64;
+                // SAFETY: as above.
+                unsafe { c.RasterizationScale(&mut scale) }
+                    .ok()
+                    .map(|()| scale)
+            })
+            .unwrap_or(1.0);
+        css_point(
+            (point.x, point.y),
+            (bounds.left, bounds.top, bounds.right, bounds.bottom),
+            scale * zoom,
+        )
     }
 
     /// Describes the picked node in a world of this module's own (the page cannot change what it
@@ -839,6 +903,17 @@ mod windows_pick {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resting_pointer_over_the_web_view_is_told_in_css_pixels_and_one_outside_it_is_not() {
+        // A web view at (100, 50)–(900, 650) of its window, 150 % display, page at 100 %.
+        let bounds = (100, 50, 900, 650);
+        assert_eq!(css_point((400, 350), bounds, 1.5), Some((200.0, 200.0)));
+        assert_eq!(css_point((100, 50), bounds, 1.5), Some((0.0, 0.0)));
+        assert_eq!(css_point((99, 350), bounds, 1.5), None); // over the window, beside the web view
+        assert_eq!(css_point((900, 350), bounds, 1.5), None); // right edge is outside
+        assert_eq!(css_point((400, 350), bounds, 0.0), None);
+    }
 
     #[test]
     fn reads_an_element_and_cuts_it_by_characters() {
