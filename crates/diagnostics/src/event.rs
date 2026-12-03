@@ -578,8 +578,8 @@ impl Event {
 /// The events of one session, appended to a JSON Lines file the person can read — exactly what would
 /// be sent. Each line carries a random id of these events' own — not the session's, which session lines
 /// send beside the installation, so events cannot be joined to the installation through it — the app's
-/// version, the platform and the time. Make one per session, from its [`Session`]; the cap per event
-/// counts within one `Events`.
+/// version, the platform and the time. Make one per session, from its [`Session`] — or, for an
+/// app that records no sessions, with [`Events::without_session`]; the cap per event counts within one `Events`.
 #[derive(Debug)]
 pub struct Events {
     file: PathBuf,
@@ -608,6 +608,34 @@ impl Events {
             file: file.into(),
             registry,
             head: (random_id()?, version, os, arch),
+            max_per_event: MAX_PER_EVENT,
+            state: Mutex::default(),
+        })
+    }
+
+    /// Events of an app that records no [`Session`] — one that counts a thing or two and keeps neither an
+    /// installation id nor when it starts and ends. Each call makes a random id of its own, as
+    /// [`Events::open`] does; `version` is the app's. Otherwise the same.
+    pub fn without_session(
+        version: &str,
+        registry: Registry,
+        file: impl Into<PathBuf>,
+    ) -> io::Result<Self> {
+        if !is_version(version) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the version is not one an event line can carry",
+            ));
+        }
+        Ok(Events {
+            file: file.into(),
+            registry,
+            head: (
+                random_id()?,
+                version.to_string(),
+                std::env::consts::OS.to_string(),
+                std::env::consts::ARCH.to_string(),
+            ),
             max_per_event: MAX_PER_EVENT,
             state: Mutex::default(),
         })
@@ -837,6 +865,23 @@ mod tests {
             written.iter().all(|l| l.get("install").is_none()),
             "no installation id on an event"
         );
+    }
+
+    #[test]
+    fn events_without_a_session_are_read_back_as_any_other_and_leave_no_other_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Registry::from_json(REGISTRY).unwrap();
+        let file = dir.path().join("events.jsonl");
+        let events = Events::without_session("1.2.3", registry.clone(), &file).unwrap();
+        let again = Events::without_session("1.2.3", registry.clone(), &file).unwrap();
+        assert_ne!(events.id(), again.id(), "nothing joins one to the next");
+        let opened = registry.event("app.opened").unwrap();
+        assert_eq!(events.record(&opened, &[]).unwrap(), Recorded::Written);
+        let read = pending_events(&registry, &file, &dir.path().join("sent")).unwrap();
+        assert_eq!(read[0].items[0].version(), "1.2.3");
+        assert_eq!(read[0].items[0].session(), events.id());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        assert!(Events::without_session("1.2 of someone", registry, &file).is_err());
     }
 
     #[test]

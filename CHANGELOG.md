@@ -7,6 +7,10 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 
 ## [Unreleased]
 
+### Added
+- `tauri-kit-diagnostics`: `Events::without_session(version, registry, file)` — declared events for an app that records
+  no sessions, so counting something no longer takes an installation id and a session file on the device.
+
 ## [0.35.3] - 2026-12-03
 
 ### Fixed
