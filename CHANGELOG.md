@@ -7,6 +7,8 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-04
+
 ### Added
 - `tauri-kit-diagnostics`: `Events::without_session(version, registry, file)` — declared events for an app that records
   no sessions, so counting something no longer takes an installation id and a session file on the device.
@@ -1135,6 +1137,7 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 - `tauri-kit-sidecar`: bundled helper processes without a console window, stopped together with
   everything they start, with readiness waits that notice a crash.
 
+[0.36.0]: https://github.com/iyulab/tauri-kit/compare/v0.35.3...v0.36.0
 [0.35.3]: https://github.com/iyulab/tauri-kit/compare/v0.35.2...v0.35.3
 [0.35.2]: https://github.com/iyulab/tauri-kit/compare/v0.35.1...v0.35.2
 [0.35.1]: https://github.com/iyulab/tauri-kit/compare/v0.35.0...v0.35.1

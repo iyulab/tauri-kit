@@ -25,21 +25,21 @@ More capabilities will be added as separate crates. What belongs here, and what 
 
 ```toml
 [dependencies]
-tauri-kit-fs = "0.35"
-tauri-kit-credentials = "0.35"
-tauri-kit-sidecar = "0.35"
-tauri-kit-watch = "0.35"
-tauri-kit-diagnostics = "0.35"
-tauri-kit-webview = "0.35"
-tauri-kit-state = "0.35"
-tauri-kit-update = "0.35"
-tauri-kit-locale = "0.35"
-tauri-kit-notification = "0.35"
-tauri-kit-dialog = "0.35"
+tauri-kit-fs = "0.36"
+tauri-kit-credentials = "0.36"
+tauri-kit-sidecar = "0.36"
+tauri-kit-watch = "0.36"
+tauri-kit-diagnostics = "0.36"
+tauri-kit-webview = "0.36"
+tauri-kit-state = "0.36"
+tauri-kit-update = "0.36"
+tauri-kit-locale = "0.36"
+tauri-kit-notification = "0.36"
+tauri-kit-dialog = "0.36"
 ```
 
 The crates are published to crates.io. Depending on them from this repository instead
-(`{ git = "https://github.com/iyulab/tauri-kit", tag = "v0.35.3" }`) also works, but take the crates
+(`{ git = "https://github.com/iyulab/tauri-kit", tag = "v0.36.0" }`) also works, but take the crates
 you need in one edit: Cargo re-resolves everything reachable from a git source's already-locked
 crates when another crate from the same source is added later, which can move unrelated entries of
 `Cargo.lock` — crates that accept a range of versions of a shared dependency (such as `windows-sys`
