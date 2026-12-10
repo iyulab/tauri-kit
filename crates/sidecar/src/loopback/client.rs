@@ -74,22 +74,41 @@ impl Response {
 
 /// Why a request got no answer.
 #[derive(Debug)]
-pub struct TransportError(String, bool);
+pub struct TransportError(String, Kind);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Refused,
+    Timeout,
+    Other,
+}
 
 impl TransportError {
     fn new(message: impl Into<String>) -> TransportError {
-        TransportError(message.into(), false)
+        TransportError(message.into(), Kind::Other)
     }
 
     fn from_ureq(error: ureq::Error) -> TransportError {
-        let timed_out = matches!(error, ureq::Error::Timeout(_));
-        TransportError(error.to_string(), timed_out)
+        let kind = match &error {
+            ureq::Error::Timeout(_) => Kind::Timeout,
+            ureq::Error::Io(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
+                Kind::Refused
+            }
+            _ => Kind::Other,
+        };
+        TransportError(error.to_string(), kind)
     }
 
     /// Whether the backend was reached but gave no answer in time — as opposed to not being
     /// reached at all (not running, its port closed) or a request that could not be made.
     pub fn is_timeout(&self) -> bool {
-        self.1
+        self.1 == Kind::Timeout
+    }
+
+    /// Whether the backend's port refused the connection — nothing of the request was sent, so
+    /// making it again (at the same address or a new one) cannot repeat anything the backend did.
+    pub fn is_refused(&self) -> bool {
+        self.1 == Kind::Refused
     }
 }
 
