@@ -7,6 +7,12 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 
 ## [Unreleased]
 
+### Fixed
+- `tauri-kit-sidecar` streamed answers: closing a quiet stream from another thread now ends the connection as soon as
+  the read returns, not only when the stream is dropped. On some Windows machines the closer's shutdown, made while a
+  read was waiting on the socket, did not reach the backend, so the backend kept the connection open until the stream
+  was dropped. The reading thread now shuts the socket itself when it sees the close.
+
 ## [0.36.1] - 2026-12-12
 
 ### Fixed
