@@ -13,8 +13,9 @@
 //!   ([`RelayBuilder::allow`]); everything else is refused before any call is made, and so is a
 //!   request from a page origin the app did not name ([`RelayBuilder::origin`]).
 //! - **A backend that restarted is found again.** Every start of a backend may give it a new port
-//!   and a new credential: a 401 reads the source once more and repeats the call, and a call that
-//!   reached nothing makes the next one read it again.
+//!   and a new credential: a 401 or a refused connection reads the source once more and repeats the
+//!   call (the backend did not act on either), and a call that broke after it was sent is not
+//!   repeated but makes the next one read the source again.
 //! - **Long answers stream.** A route allowed with [`RelayBuilder::allow_stream`] — server-sent
 //!   events, a model's reply — answers with a [`Body::Stream`] the app reads as it arrives.
 //! - **A refusal says why, the standard way.** The relay's own refusals are RFC 9457 problems
@@ -73,6 +74,8 @@ pub mod reason {
 /// Why a relayed call got no answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Failure {
+    /// The backend's port refused the connection: nothing was sent.
+    Refused,
     Unreachable,
     Timeout,
 }
@@ -81,6 +84,8 @@ impl From<TransportError> for Failure {
     fn from(error: TransportError) -> Failure {
         if error.is_timeout() {
             Failure::Timeout
+        } else if error.is_refused() {
+            Failure::Refused
         } else {
             Failure::Unreachable
         }
@@ -88,7 +93,7 @@ impl From<TransportError> for Failure {
 }
 
 /// Where the relay learns the backend's address and credential, called on first use and again after
-/// a 401 or a call that reached nothing.
+/// a 401, a refused connection, or a call that reached nothing.
 type Source = dyn Fn() -> Result<Endpoint, String> + Send + Sync;
 
 #[derive(Debug, Clone)]
@@ -384,10 +389,11 @@ impl Relay {
         }
     }
 
-    /// Makes the call with the cached client, once more with a fresh read of the source after a
-    /// 401 (the backend answered without acting on it). A call that reached nothing drops the cached
-    /// client, so the next one reads the source again; it is not repeated, as the backend may have
-    /// acted on it before the connection broke.
+    /// Makes the call with the cached client, and once more with a fresh read of the source after
+    /// a 401 (the backend answered without acting on it) or a refused connection (nothing was sent —
+    /// the backend started again on another port). Never more than once. A call that reached
+    /// nothing in any other way drops the cached client, so the next one reads the source again; it
+    /// is not repeated, as the backend may have acted on it before the connection broke.
     fn attempt<T: Answered>(
         &self,
         call: impl Fn(&Client) -> Result<T, Failure>,
@@ -397,9 +403,10 @@ impl Relay {
             Ok(answer) if answer.status() == 401 => {
                 self.client(true).and_then(|client| call(&client))
             }
+            Err(Failure::Refused) => self.client(true).and_then(|client| call(&client)),
             other => other,
         };
-        if answer.as_ref().err() == Some(&Failure::Unreachable) {
+        if matches!(answer, Err(Failure::Unreachable | Failure::Refused)) {
             if let Ok(mut slot) = self.client.lock() {
                 *slot = None;
             }
@@ -432,7 +439,7 @@ impl Relay {
 
     fn no_answer(&self, origin: &str, failure: Failure) -> Response<Body> {
         match failure {
-            Failure::Unreachable => self.refuse(
+            Failure::Unreachable | Failure::Refused => self.refuse(
                 Some(origin),
                 StatusCode::SERVICE_UNAVAILABLE,
                 reason::BACKEND_UNREACHABLE,

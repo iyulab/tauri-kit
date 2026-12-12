@@ -5,7 +5,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -21,6 +21,8 @@ const PAGE: &str = "http://tauri.localhost";
 struct Backend {
     endpoint: Endpoint,
     retired: Arc<AtomicBool>,
+    /// How many connections it took.
+    served: Arc<AtomicUsize>,
 }
 
 fn backend() -> Backend {
@@ -30,9 +32,12 @@ fn backend() -> Backend {
     let bearer = token.bearer();
     let retired = Arc::new(AtomicBool::new(false));
     let gone = retired.clone();
+    let served = Arc::new(AtomicUsize::new(0));
+    let count = served.clone();
     thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { return };
+            count.fetch_add(1, Ordering::SeqCst);
             let bearer = bearer.clone();
             let gone = gone.clone();
             thread::spawn(move || answer(stream, &bearer, &gone));
@@ -41,6 +46,7 @@ fn backend() -> Backend {
     Backend {
         endpoint: Endpoint::new(port, token),
         retired,
+        served,
     }
 }
 
@@ -300,6 +306,97 @@ fn a_backend_that_cannot_be_reached_is_a_503_and_the_next_call_looks_again() {
 
     let backend = backend();
     *slot.lock().unwrap() = Some(backend.endpoint.clone());
+    let r = relay.handle(request(Method::GET, "/api/items", Some(PAGE), b""));
+    assert_eq!(r.status(), StatusCode::OK);
+}
+
+/// A backend that answers one call and then stops: its listener is closed, so its port refuses the
+/// next connection — what an old backend's port looks like after the app started a new one.
+fn backend_for_one_call() -> Endpoint {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let token = Token::generate().unwrap();
+    let bearer = token.bearer();
+    thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        answer(stream, &bearer, &AtomicBool::new(false));
+        // The listener is dropped here: the port refuses from now on.
+    });
+    Endpoint::new(port, token)
+}
+
+/// A backend that takes each call and closes the connection without answering, counting the calls.
+fn backend_that_breaks(calls: Arc<AtomicUsize>) -> Endpoint {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { return };
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap_or(0) > 0 && line != "\r\n" {
+                line.clear();
+            }
+            calls.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    Endpoint::new(port, Token::generate().unwrap())
+}
+
+#[test]
+fn the_first_call_after_the_backend_started_again_on_a_new_port_reaches_the_new_one() {
+    let first = backend_for_one_call();
+    let slot = Arc::new(Mutex::new(Some(first)));
+    let relay = relay_on(slot.clone());
+    assert_eq!(
+        relay
+            .handle(request(Method::GET, "/api/items", Some(PAGE), b""))
+            .status(),
+        StatusCode::OK
+    );
+    // The app started its backend again: the old port is closed, the new backend is published.
+    thread::sleep(Duration::from_millis(50));
+    let second = backend();
+    *slot.lock().unwrap() = Some(second.endpoint.clone());
+    let r = relay.handle(request(Method::GET, "/api/items", Some(PAGE), b""));
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(second.served.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn the_first_stream_after_the_backend_started_again_on_a_new_port_reaches_the_new_one() {
+    let first = backend_for_one_call();
+    let slot = Arc::new(Mutex::new(Some(first)));
+    let relay = relay_on(slot.clone());
+    let r = relay.handle(request(Method::GET, "/api/items", Some(PAGE), b""));
+    assert_eq!(r.status(), StatusCode::OK);
+    thread::sleep(Duration::from_millis(50));
+    let second = backend();
+    *slot.lock().unwrap() = Some(second.endpoint.clone());
+    let r = relay.handle(request(Method::GET, "/api/events", Some(PAGE), b""));
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(text(r.into_body()), "data: 1\n\ndata: 2\n\ndata: 3\n\n");
+}
+
+#[test]
+fn a_call_that_broke_after_it_was_sent_is_not_repeated() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let breaking = backend_that_breaks(calls.clone());
+    let second = backend();
+    let slot = Arc::new(Mutex::new(Some(breaking)));
+    let relay = relay_on(slot.clone());
+    // Published only once the call is under way: a repeat would find the second backend.
+    let published = slot.clone();
+    let next = second.endpoint.clone();
+    let r = {
+        let r = relay.handle(request(Method::PUT, "/api/items/7", Some(PAGE), b"x"));
+        *published.lock().unwrap() = Some(next);
+        r
+    };
+    assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(second.served.load(Ordering::SeqCst), 0);
+    // The next call reads the source again.
     let r = relay.handle(request(Method::GET, "/api/items", Some(PAGE), b""));
     assert_eq!(r.status(), StatusCode::OK);
 }

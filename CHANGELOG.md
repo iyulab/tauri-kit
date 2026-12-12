@@ -7,6 +7,17 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 
 ## [Unreleased]
 
+### Fixed
+- `tauri-kit-sidecar` `Relay`: the first call after the backend started again on a new port reaches the new backend.
+  The relay kept the client for the old port and answered that call `503 backend-unreachable` without repeating it.
+  A connection the old port refuses carried nothing of the request, so the relay now reads its source once more and
+  makes the call again, as it already did after a 401, never more than once per call. A call that broke after it was
+  sent is still not repeated.
+
+### Added
+- `tauri-kit-sidecar` `TransportError::is_refused` — whether the backend's port refused the connection, so nothing of
+  the request was sent.
+
 ## [0.36.0] - 2026-12-04
 
 ### Added
