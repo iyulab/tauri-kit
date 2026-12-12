@@ -7,6 +7,8 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 
 ## [Unreleased]
 
+## [0.36.1] - 2026-12-12
+
 ### Fixed
 - `tauri-kit-sidecar` `Relay`: the first call after the backend started again on a new port reaches the new backend.
   The relay kept the client for the old port and answered that call `503 backend-unreachable` without repeating it.
@@ -1148,6 +1150,7 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 - `tauri-kit-sidecar`: bundled helper processes without a console window, stopped together with
   everything they start, with readiness waits that notice a crash.
 
+[0.36.1]: https://github.com/iyulab/tauri-kit/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/iyulab/tauri-kit/compare/v0.35.3...v0.36.0
 [0.35.3]: https://github.com/iyulab/tauri-kit/compare/v0.35.2...v0.35.3
 [0.35.2]: https://github.com/iyulab/tauri-kit/compare/v0.35.1...v0.35.2
