@@ -7,6 +7,11 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 
 ## [Unreleased]
 
+### Fixed
+- `tauri-kit-diagnostics`: a report sent to Application Insights no longer gets a location. `Sink::envelope` — so
+  `Sink::send_pending` too — now carries `ai.location.ip: 0.0.0.0`, as `Sink::event_item` already did; without it the
+  service derived a city, region and country from the connection's address and stored them beside the report.
+
 ## [0.36.1] - 2026-12-12
 
 ### Fixed

@@ -100,13 +100,15 @@ impl Sink {
     /// A report as Application Insights takes it: one exception telemetry item, whose type and
     /// message are both the report's kind, whose stack is the report's frames, whose properties
     /// are the report's details, and whose cloud role is the report's layer. It adds nothing that
-    /// is not in the report.
+    /// is not in the report, and says so for the location too: without the tag the service would
+    /// derive one from the connection's address and store it.
     pub fn envelope(&self, report: &Report) -> serde_json::Value {
         serde_json::json!({
             "name": "Microsoft.ApplicationInsights.Exception",
             "time": report.time,
             "iKey": self.instrumentation_key,
             "tags": {
+                "ai.location.ip": "0.0.0.0",
                 "ai.cloud.role": report.layer,
                 "ai.application.ver": report.version,
                 "ai.device.osVersion": format!("{} {}", report.os, report.arch),
@@ -330,6 +332,7 @@ mod tests {
         assert_eq!(item["name"], "Microsoft.ApplicationInsights.Exception");
         assert_eq!(item["time"], "2026-09-29T09:26:31Z");
         assert_eq!(item["iKey"], "k");
+        assert_eq!(item["tags"]["ai.location.ip"], "0.0.0.0");
         assert_eq!(item["tags"]["ai.cloud.role"], "ui");
         assert_eq!(item["tags"]["ai.application.ver"], "1.2.3");
         assert_eq!(item["data"]["baseType"], "ExceptionData");
