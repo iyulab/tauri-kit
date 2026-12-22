@@ -7,6 +7,8 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 
 ## [Unreleased]
 
+## [0.36.2] - 2026-12-23
+
 ### Fixed
 - `tauri-kit-diagnostics`: a report sent to Application Insights no longer gets a location. `Sink::envelope` — so
   `Sink::send_pending` too — now carries `ai.location.ip: 0.0.0.0`, as `Sink::event_item` already did; without it the
@@ -1155,6 +1157,7 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 - `tauri-kit-sidecar`: bundled helper processes without a console window, stopped together with
   everything they start, with readiness waits that notice a crash.
 
+[0.36.2]: https://github.com/iyulab/tauri-kit/compare/v0.36.1...v0.36.2
 [0.36.1]: https://github.com/iyulab/tauri-kit/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/iyulab/tauri-kit/compare/v0.35.3...v0.36.0
 [0.35.3]: https://github.com/iyulab/tauri-kit/compare/v0.35.2...v0.35.3
