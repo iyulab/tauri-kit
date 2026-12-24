@@ -1,109 +1,135 @@
-//! Items of the app's own in the web view's context menu: for selected text, and for the page itself.
+//! Items of the app's own in the web view's context menu: for selected text, a link, and the page
+//! itself.
 //!
 //! A page that wants its own context menu entry has to replace the whole menu — and with it copy,
 //! paste, spelling and the platform's other entries. The web view's own menu is the one to extend:
 //! WebView2 raises `ContextMenuRequested` with the menu's items and what was right-clicked, and on
 //! macOS a web view is an `NSView` that is handed its menu in `willOpenMenu:withEvent:` before it
-//! shows. [`add_selection_item`] puts one item at the top of that menu when text is selected, and calls
-//! the app with that text when the person picks it. [`add_page_item`] puts one at the top of the menu
-//! for the page itself — right-clicked where there is no selection, link, picture, video or field to
-//! type in — for what acts on the whole page.
+//! shows. [`add_item`] puts one item at the top of the menu for a [`Target`], and calls the app with
+//! what was right-clicked when the person picks it. Items stand in the order they were added.
 //!
 //! On macOS the framework's web view class does not take a menu hook, so the method is added to that
-//! class at run time (once; the web view's own implementation still runs first). Selected text is
-//! recognised by the Copy entry the web view puts in its menu for a selection, and read from the page
-//! (`getSelection()`) when the item is picked; the page's own menu by its Reload entry, with none of the
-//! entries a selection, a link, a picture or a field adds. Other platforms: not supported.
+//! class at run time (once; the web view's own implementation still runs first). What was right-clicked
+//! is told from the entries the web view put in its menu, and the selected text is read from the page
+//! when the item is picked. The menu does not say where a link goes, so the address is read from the page
+//! at the point of the click, as the menu opens. A link inside a frame of another site cannot be read
+//! that way: picking the item then hands over an empty address and does what the web view's own "Open Link
+//! in New Window" does, so the link still opens, through the app's new-window handler. Other platforms: not
+//! supported.
 
-/// What the person picked the item for.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Picked {
-    /// The text selected where the menu was opened, as the page has it.
-    pub selection: String,
+/// Which menu an item goes in — what was right-clicked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Target {
+    /// Selected text, in the page or in a field.
+    Selection,
+    /// A link, whether or not text is selected too.
+    Link,
+    /// The page itself: no selection, link, picture, video or field to type in.
+    Page,
 }
 
-/// Adds an item labelled `label()` — read each time the menu opens, so it follows the app's language —
-/// to the context menu the web view shows for selected text, and calls `on_pick` with that text when
-/// the person picks it. Call once per web view.
+/// What was right-clicked when the person picked the item.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Picked {
+    /// For [`Target::Selection`], the selected text as the page has it. Empty for the others.
+    pub selection: String,
+    /// For [`Target::Link`], the address the link goes to. Empty for the others, and for a link inside a
+    /// frame of another site on macOS: the web view asks for a new window with that link right after this.
+    pub link: String,
+}
+
+/// Adds an item labelled `label()` — read each time the menu opens, so it follows the app's language;
+/// `None` leaves the item out this time — to the context menu the web view shows for `target`, and calls
+/// `on_pick` when the person picks it. Items of one web view stand in the order they were added.
 #[cfg(windows)]
-pub fn add_selection_item(
+pub fn add_item(
     controller: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller,
-    label: impl Fn() -> String + 'static,
+    target: Target,
+    label: impl Fn() -> Option<String> + 'static,
     on_pick: impl Fn(Picked) + 'static,
 ) -> windows_core::Result<()> {
+    use std::cell::RefCell;
     use std::panic::{catch_unwind, AssertUnwindSafe};
     use std::rc::Rc;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2ContextMenuItemCollection, ICoreWebView2ContextMenuTarget,
         ICoreWebView2Environment9, ICoreWebView2_11, ICoreWebView2_2,
-        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND, COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND,
+        COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_PAGE,
     };
     use webview2_com::{
         take_pwstr, ContextMenuRequestedEventHandler, CustomItemSelectedEventHandler,
     };
     use windows_core::{Interface, BOOL, HSTRING, PCWSTR, PWSTR};
 
-    // SAFETY: COM calls on the web view the caller holds, on its thread; every string the runtime
-    // hands over is freed by `take_pwstr`.
-    let core = unsafe { controller.CoreWebView2()? };
-    let environment: ICoreWebView2Environment9 =
-        unsafe { core.cast::<ICoreWebView2_2>()?.Environment()? }.cast()?;
-    let core: ICoreWebView2_11 = core.cast()?;
-    let on_pick = Rc::new(on_pick);
-    let handler = ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
-        let Some(args) = args else { return Ok(()) };
-        let target = unsafe { args.ContextMenuTarget()? };
-        let mut selected = BOOL::default();
-        unsafe { target.HasSelection(&mut selected)? };
-        if !selected.as_bool() {
-            return Ok(());
+    thread_local! {
+        // The items this crate put in the menu that is opening, by command id.
+        static OWN: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// What was right-clicked, when it is `target`.
+    fn matched(
+        found: &ICoreWebView2ContextMenuTarget,
+        target: Target,
+    ) -> windows_core::Result<Option<Picked>> {
+        let mut kind = COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND::default();
+        let (mut selected, mut link, mut editable) =
+            (BOOL::default(), BOOL::default(), BOOL::default());
+        // SAFETY: COM calls on the target the event handed over; every string is freed by `take_pwstr`.
+        unsafe {
+            found.Kind(&mut kind)?;
+            found.HasSelection(&mut selected)?;
+            found.HasLinkUri(&mut link)?;
+            found.IsEditable(&mut editable)?;
+        }
+        let (selected, link, editable) = (selected.as_bool(), link.as_bool(), editable.as_bool());
+        let mut picked = Picked::default();
+        let here = match target {
+            Target::Selection => selected,
+            Target::Link => link,
+            Target::Page => {
+                kind == COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_PAGE
+                    && !selected
+                    && !link
+                    && !editable
+            }
+        };
+        if !here {
+            return Ok(None);
         }
         let mut text = PWSTR::null();
-        unsafe { target.SelectionText(&mut text)? };
-        let selection = take_pwstr(text);
-        let title = HSTRING::from(label());
-        let item = unsafe {
-            environment.CreateContextMenuItem(
-                PCWSTR(title.as_ptr()),
-                None,
-                COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
-            )?
-        };
-        let on_pick = on_pick.clone();
-        let picked = CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
-            let selection = selection.clone();
-            let _ = catch_unwind(AssertUnwindSafe(|| on_pick(Picked { selection })));
-            Ok(())
-        }));
-        let mut token = 0i64;
-        unsafe {
-            item.add_CustomItemSelected(&picked, &mut token)?;
-            args.MenuItems()?.InsertValueAtIndex(0, &item)?;
+        match target {
+            Target::Selection => {
+                unsafe { found.SelectionText(&mut text)? };
+                picked.selection = take_pwstr(text);
+            }
+            Target::Link => {
+                unsafe { found.LinkUri(&mut text)? };
+                picked.link = take_pwstr(text);
+            }
+            Target::Page => {}
         }
-        Ok(())
-    }));
-    let mut token = 0i64;
-    unsafe { core.add_ContextMenuRequested(&handler, &mut token)? };
-    Ok(())
-}
+        Ok(Some(picked))
+    }
 
-/// Adds an item labelled `label()` — read each time the menu opens — to the context menu the web view
-/// shows for the page itself (not over a selection, a link, a picture, a video or a field to type in),
-/// and calls `on_pick` when the person picks it. Call once per web view.
-#[cfg(windows)]
-pub fn add_page_item(
-    controller: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller,
-    label: impl Fn() -> String + 'static,
-    on_pick: impl Fn() + 'static,
-) -> windows_core::Result<()> {
-    use std::panic::{catch_unwind, AssertUnwindSafe};
-    use std::rc::Rc;
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2Environment9, ICoreWebView2_11, ICoreWebView2_2,
-        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND, COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND,
-        COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_PAGE,
-    };
-    use webview2_com::{ContextMenuRequestedEventHandler, CustomItemSelectedEventHandler};
-    use windows_core::{Interface, BOOL, HSTRING, PCWSTR};
+    /// Where the next item goes: under those this crate already put at the top of this menu.
+    fn next_index(items: &ICoreWebView2ContextMenuItemCollection) -> windows_core::Result<u32> {
+        let mut count = 0u32;
+        unsafe { items.Count(&mut count)? };
+        let mut at = 0;
+        while at < count {
+            let mut id = 0i32;
+            unsafe { items.GetValueAtIndex(at)?.CommandId(&mut id)? };
+            if !OWN.with(|own| own.borrow().contains(&id)) {
+                break;
+            }
+            at += 1;
+        }
+        if at == 0 {
+            OWN.with(|own| own.borrow_mut().clear());
+        }
+        Ok(at)
+    }
 
     // SAFETY: COM calls on the web view the caller holds, on its thread.
     let core = unsafe { controller.CoreWebView2()? };
@@ -113,24 +139,11 @@ pub fn add_page_item(
     let on_pick = Rc::new(on_pick);
     let handler = ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else { return Ok(()) };
-        let target = unsafe { args.ContextMenuTarget()? };
-        let mut kind = COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND::default();
-        let (mut selected, mut link, mut editable) =
-            (BOOL::default(), BOOL::default(), BOOL::default());
-        unsafe {
-            target.Kind(&mut kind)?;
-            target.HasSelection(&mut selected)?;
-            target.HasLinkUri(&mut link)?;
-            target.IsEditable(&mut editable)?;
-        }
-        if kind != COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_PAGE
-            || selected.as_bool()
-            || link.as_bool()
-            || editable.as_bool()
-        {
+        let Some(picked) = matched(unsafe { &args.ContextMenuTarget()? }, target)? else {
             return Ok(());
-        }
-        let title = HSTRING::from(label());
+        };
+        let Some(title) = label() else { return Ok(()) };
+        let title = HSTRING::from(title);
         let item = unsafe {
             environment.CreateContextMenuItem(
                 PCWSTR(title.as_ptr()),
@@ -139,15 +152,20 @@ pub fn add_page_item(
             )?
         };
         let on_pick = on_pick.clone();
-        let picked = CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
-            let _ = catch_unwind(AssertUnwindSafe(|| on_pick()));
+        let selected = CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
+            let picked = picked.clone();
+            let _ = catch_unwind(AssertUnwindSafe(|| on_pick(picked)));
             Ok(())
         }));
-        let mut token = 0i64;
+        let (mut token, mut id) = (0i64, 0i32);
         unsafe {
-            item.add_CustomItemSelected(&picked, &mut token)?;
-            args.MenuItems()?.InsertValueAtIndex(0, &item)?;
+            item.add_CustomItemSelected(&selected, &mut token)?;
+            item.CommandId(&mut id)?;
+            let items = args.MenuItems()?;
+            let at = next_index(&items)?;
+            items.InsertValueAtIndex(at, &item)?;
         }
+        OWN.with(|own| own.borrow_mut().push(id));
         Ok(())
     }));
     let mut token = 0i64;
@@ -155,38 +173,18 @@ pub fn add_page_item(
     Ok(())
 }
 
-/// Adds an item labelled `label()` — read each time the menu opens, so it follows the app's language —
-/// to the context menu the web view shows for selected text, and calls `on_pick` with that text when
-/// the person picks it. Call once per web view, on the main thread.
+/// Adds an item labelled `label()` — read each time the menu opens, so it follows the app's language;
+/// `None` leaves the item out this time — to the context menu the web view shows for `target`, and calls
+/// `on_pick` when the person picks it. Items of one web view stand in the order they were added. Call on
+/// the main thread.
 #[cfg(target_os = "macos")]
-pub fn add_selection_item(
+pub fn add_item(
     webview: &objc2_web_kit::WKWebView,
-    label: impl Fn() -> String + 'static,
+    target: Target,
+    label: impl Fn() -> Option<String> + 'static,
     on_pick: impl Fn(Picked) + 'static,
 ) -> Result<(), Unsupported> {
-    mac::add(
-        webview,
-        mac::Kind::Selection,
-        Box::new(label),
-        mac::Action::Selection(std::rc::Rc::new(on_pick)),
-    )
-}
-
-/// Adds an item labelled `label()` — read each time the menu opens — to the context menu the web view
-/// shows for the page itself (not over a selection, a link, a picture, a video or a field to type in),
-/// and calls `on_pick` when the person picks it. Call once per web view, on the main thread.
-#[cfg(target_os = "macos")]
-pub fn add_page_item(
-    webview: &objc2_web_kit::WKWebView,
-    label: impl Fn() -> String + 'static,
-    on_pick: impl Fn() + 'static,
-) -> Result<(), Unsupported> {
-    mac::add(
-        webview,
-        mac::Kind::Page,
-        Box::new(label),
-        mac::Action::Page(std::rc::Rc::new(on_pick)),
-    )
+    mac::add(webview, target, Box::new(label), std::rc::Rc::new(on_pick))
 }
 
 /// The context menu of this web view cannot be extended: its class already has a menu hook this
@@ -205,13 +203,20 @@ impl std::fmt::Display for Unsupported {
 #[cfg(target_os = "macos")]
 impl std::error::Error for Unsupported {}
 
-/// Whether a menu the web view opened is the one for selected text: the web view puts its Copy entry
-/// there (and only there, among the menus a page shows).
+/// An entry of the menu the web view opened: its identifier, and whether it can be picked.
 #[cfg(any(target_os = "macos", test))]
-fn is_selection_menu<'a>(identifiers: impl IntoIterator<Item = &'a str>) -> bool {
-    identifiers
-        .into_iter()
-        .any(|id| id == "WKMenuItemIdentifierCopy")
+type MenuEntry<'a> = (&'a str, bool);
+
+/// Whether a menu the web view opened is the one for `target`. Selected text puts a Copy entry there that can be picked
+/// (a field without a selection has one that cannot), a link an Open Link entry.
+#[cfg(any(target_os = "macos", test))]
+fn is_menu_for(target: Target, entries: &[MenuEntry]) -> bool {
+    let any = |test: fn(&MenuEntry) -> bool| entries.iter().any(test);
+    match target {
+        Target::Selection => any(|(id, enabled)| *id == "WKMenuItemIdentifierCopy" && *enabled),
+        Target::Link => any(|(id, _)| id.starts_with("WKMenuItemIdentifierOpenLink")),
+        Target::Page => is_page_menu(entries.iter().map(|(id, _)| *id)),
+    }
 }
 
 /// Whether a menu the web view opened is the one for the page itself: it has the page's Reload entry,
@@ -238,44 +243,46 @@ fn is_page_menu<'a>(identifiers: impl IntoIterator<Item = &'a str>) -> bool {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::{is_page_menu, is_selection_menu, Picked, Unsupported};
+    use super::{is_menu_for, Picked, Target, Unsupported};
     use block2::RcBlock;
     use objc2::rc::{Retained, Weak};
     use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
     use objc2::{
         define_class, msg_send, sel, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly,
     };
-    use objc2_app_kit::{NSEvent, NSMenu, NSMenuItem, NSUserInterfaceItemIdentification};
-    use objc2_foundation::{NSError, NSObject, NSString};
-    use objc2_web_kit::WKWebView;
+    use objc2_app_kit::{
+        NSApplication, NSEvent, NSMenu, NSMenuItem, NSUserInterfaceItemIdentification,
+    };
+    use objc2_foundation::{NSError, NSObject, NSPoint, NSString};
+    use objc2_web_kit::{WKContentWorld, WKWebView};
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::rc::Rc;
 
-    /// Which menu an item goes in.
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    pub(super) enum Kind {
-        Selection,
-        Page,
-    }
-
-    /// What picking an item does.
-    #[derive(Clone)]
-    pub(super) enum Action {
-        Selection(Rc<dyn Fn(Picked)>),
-        Page(Rc<dyn Fn()>),
-    }
+    type OnPick = Rc<dyn Fn(Picked)>;
 
     struct Item {
-        kind: Kind,
-        label: Box<dyn Fn() -> String>,
-        action: Action,
-        target: Retained<MenuTarget>,
+        target: Target,
+        label: Box<dyn Fn() -> Option<String>>,
+        on_pick: OnPick,
+        sender: Retained<MenuTarget>,
+    }
+
+    /// The link under the click, read from the page while the menu is open. The answer and the pick come in either
+    /// order; whichever is second goes on.
+    #[derive(Default)]
+    struct Link {
+        /// `Some(None)`: the page was read and there is no address to be had (a frame of another site).
+        read: Option<Option<String>>,
+        waiting: Option<OnPick>,
+        /// The web view's own entry that opens the link, for when the address cannot be read.
+        open: Option<Retained<NSMenuItem>>,
     }
 
     struct Entry {
         webview: Weak<WKWebView>,
         items: Vec<Item>,
+        link: Rc<RefCell<Link>>,
     }
 
     thread_local! {
@@ -308,9 +315,9 @@ mod mac {
 
     pub(super) fn add(
         webview: &WKWebView,
-        kind: Kind,
-        label: Box<dyn Fn() -> String>,
-        action: Action,
+        target: Target,
+        label: Box<dyn Fn() -> Option<String>>,
+        on_pick: OnPick,
     ) -> Result<(), Unsupported> {
         let mtm = MainThreadMarker::new().expect("a context menu item is added on the main thread");
         hook(webview.class())?;
@@ -330,18 +337,19 @@ mod mac {
             let entry = entries.entry(key).or_insert_with(|| Entry {
                 webview: Weak::from(webview),
                 items: Vec::new(),
+                link: Rc::default(),
             });
-            let target = MenuTarget::alloc(mtm).set_ivars(TargetIvars {
+            let sender = MenuTarget::alloc(mtm).set_ivars(TargetIvars {
                 key,
                 index: entry.items.len(),
             });
             // SAFETY: NSObject's designated initializer on a freshly allocated instance.
-            let target: Retained<MenuTarget> = unsafe { msg_send![super(target), init] };
+            let sender: Retained<MenuTarget> = unsafe { msg_send![super(sender), init] };
             entry.items.push(Item {
-                kind,
-                label,
-                action,
                 target,
+                label,
+                on_pick,
+                sender,
             });
         });
         Ok(())
@@ -385,40 +393,62 @@ mod mac {
         // The web view's own menu work first (it fills the menu).
         // SAFETY: WKWebView implements willOpenMenu:withEvent:; dispatch starts at that class.
         unsafe { msg_send![super(this, WKWebView::class()), willOpenMenu: menu, withEvent: event] }
-        let identifiers: Vec<String> = menu
+        let own: Vec<(String, bool, Retained<NSMenuItem>)> = menu
             .itemArray()
             .iter()
-            .filter_map(|item| item.identifier().map(|id| id.to_string()))
+            .filter_map(|item| Some((item.identifier()?.to_string(), item.isEnabled(), item)))
             .collect();
-        let kind = if is_selection_menu(identifiers.iter().map(String::as_str)) {
-            Kind::Selection
-        } else if is_page_menu(identifiers.iter().map(String::as_str)) {
-            Kind::Page
-        } else {
-            return;
-        };
+        let entries: Vec<(&str, bool)> = own.iter().map(|(id, on, _)| (id.as_str(), *on)).collect();
         let key = this as *const WKWebView as usize;
-        let items: Vec<(String, Retained<MenuTarget>)> = ENTRIES.with(|entries| {
-            let entries = entries.borrow();
-            let Some(entry) = entries.get(&key) else {
-                return Vec::new();
+        let (items, link) = ENTRIES.with(|all| {
+            let mut all = all.borrow_mut();
+            let Some(entry) = all.get_mut(&key) else {
+                return (Vec::new(), None);
             };
             match entry.webview.load() {
                 Some(live) if std::ptr::eq(&*live, this) => {}
-                _ => return Vec::new(),
+                _ => return (Vec::new(), None),
             }
-            entry
+            let shown: Vec<&Item> = entry
                 .items
                 .iter()
-                .filter(|item| item.kind == kind)
-                .map(|item| ((item.label)(), item.target.clone()))
-                .collect()
+                .filter(|item| is_menu_for(item.target, &entries))
+                .collect();
+            let link = shown
+                .iter()
+                .any(|item| item.target == Target::Link)
+                .then(|| {
+                    // A new menu, a new answer: one still on its way for the menu before belongs to that one.
+                    let link = Rc::new(RefCell::new(Link {
+                        open: own
+                            .iter()
+                            .find(|(id, ..)| id == "WKMenuItemIdentifierOpenLinkInNewWindow")
+                            .map(|(.., item)| item.clone()),
+                        ..Link::default()
+                    }));
+                    link
+                });
+            let items: Vec<(String, Retained<MenuTarget>)> = shown
+                .iter()
+                .filter_map(|item| Some(((item.label)()?, item.sender.clone())))
+                .collect();
+            if let Some(link) = &link {
+                entry.link = link.clone();
+            }
+            (items, link)
         });
         if items.is_empty() {
             return;
         }
+        if let Some(link) = link {
+            read_link(
+                this,
+                this.convertPoint_fromView(event.locationInWindow(), None),
+                link,
+            );
+        }
         let mtm = MainThreadMarker::from(this);
-        for (at, (label, target)) in items.iter().enumerate() {
+        for (at, (label, sender)) in items.iter().enumerate() {
             // SAFETY: a new menu item with a title, an action the target implements and no key equivalent.
             let item = unsafe {
                 NSMenuItem::initWithTitle_action_keyEquivalent(
@@ -428,51 +458,157 @@ mod mac {
                     &NSString::new(),
                 )
             };
-            unsafe { item.setTarget(Some(target)) };
+            unsafe { item.setTarget(Some(sender)) };
             menu.insertItem_atIndex(&item, at as isize);
         }
         menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), items.len() as isize);
+    }
+
+    /// The address of the link at a point of the page, through open shadow roots and frames of the same site.
+    const LINK_AT: &str = r#"((x, y) => {
+  const v = window.visualViewport;
+  x += v ? v.offsetLeft : 0; y += v ? v.offsetTop : 0;
+  let root = document;
+  for (;;) {
+    let el = root.elementFromPoint(x, y);
+    while (el && el.shadowRoot) {
+      const inner = el.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === el) break;
+      el = inner;
+    }
+    if (!el) return '';
+    if (el.localName === 'iframe' || el.localName === 'frame') {
+      let inside = null;
+      try { inside = el.contentDocument; } catch {}
+      if (!inside) return '';
+      const box = el.getBoundingClientRect();
+      x -= box.left + el.clientLeft; y -= box.top + el.clientTop;
+      root = inside;
+      continue;
+    }
+    for (let at = el; at; at = at.parentElement || (at.getRootNode && at.getRootNode().host)) {
+      if (at.localName !== 'a' && at.localName !== 'area') continue;
+      const href = at.href && at.href.baseVal !== undefined ? at.href.baseVal : at.href;
+      if (href) return new URL(href, at.baseURI).href;
+    }
+    return '';
+  }
+})"#;
+
+    /// The selected text, in the page or in the field that has the focus (never a password).
+    const SELECTED: &str = r#"(() => {
+  const text = String(window.getSelection());
+  const el = document.activeElement;
+  if (text || !el || typeof el.selectionStart !== 'number' || el.type === 'password') return text;
+  return el.value.slice(el.selectionStart, el.selectionEnd);
+})()"#;
+
+    fn read_link(webview: &WKWebView, point: NSPoint, link: Rc<RefCell<Link>>) {
+        // SAFETY: plain getters of a live web view on the main thread.
+        let scale = unsafe { webview.pageZoom() * webview.magnification() };
+        let script = format!("{LINK_AT}({}, {})", point.x / scale, point.y / scale);
+        evaluate(webview, &script, move |answer| {
+            let address = (!answer.is_empty()).then_some(answer);
+            let waiting = {
+                let mut link = link.borrow_mut();
+                link.read = Some(address.clone());
+                link.waiting.take()
+            };
+            if let Some(on_pick) = waiting {
+                follow(&link, address, &on_pick);
+            }
+        });
+    }
+
+    fn follow(link: &Rc<RefCell<Link>>, address: Option<String>, on_pick: &OnPick) {
+        if let Some(link) = address {
+            return on_pick(Picked {
+                link,
+                ..Picked::default()
+            });
+        }
+        let Some(item) = link.borrow_mut().open.take() else {
+            return;
+        };
+        on_pick(Picked::default());
+        let (Some(action), mtm) = (item.action(), MainThreadMarker::from(&*item)) else {
+            return;
+        };
+        // SAFETY: what picking the web view's own entry sends, to its own target.
+        unsafe {
+            NSApplication::sharedApplication(mtm).sendAction_to_from(
+                action,
+                item.target().as_deref(),
+                Some(&item),
+            );
+        }
+    }
+
+    /// Runs a script over the page's document, in a world the page's own scripts do not reach, and hands over the string it
+    /// answers (empty for anything else).
+    fn evaluate(webview: &WKWebView, script: &str, then: impl Fn(String) + 'static) {
+        let done = RcBlock::new(move |value: *mut AnyObject, _error: *mut NSError| {
+            // SAFETY: the script answers a string (or nothing); anything else reads as empty.
+            let answer = unsafe { value.as_ref() }
+                .and_then(|value| value.downcast_ref::<NSString>())
+                .map(|text| text.to_string())
+                .unwrap_or_default();
+            then(answer);
+        });
+        // SAFETY: evaluating a script in the page the menu was opened on; the block lives as long as the call needs.
+        unsafe {
+            let world = WKContentWorld::worldWithName(
+                &NSString::from_str("tauri-kit-context-menu"),
+                MainThreadMarker::from(webview),
+            );
+            webview.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+                &NSString::from_str(script),
+                None,
+                &world,
+                Some(&done),
+            )
+        };
     }
 
     fn picked(key: usize, index: usize) {
         let found = ENTRIES.with(|entries| {
             let entries = entries.borrow();
             let entry = entries.get(&key)?;
+            let item = entry.items.get(index)?;
             Some((
                 entry.webview.load()?,
-                entry.items.get(index)?.action.clone(),
+                item.target,
+                item.on_pick.clone(),
+                entry.link.clone(),
             ))
         });
-        let Some((webview, action)) = found else {
+        let Some((webview, target, on_pick, link)) = found else {
             return;
         };
-        let on_pick = match action {
-            Action::Page(on_pick) => return on_pick(),
-            Action::Selection(on_pick) => on_pick,
-        };
-        let done = RcBlock::new(move |value: *mut AnyObject, _error: *mut NSError| {
-            // SAFETY: the script answers a string (or nothing); anything else reads as no selection.
-            let selection = unsafe { value.as_ref() }
-                .and_then(|value| value.downcast_ref::<NSString>())
-                .map(|text| text.to_string())
-                .unwrap_or_default();
-            if !selection.is_empty() {
-                on_pick(Picked { selection });
+        match target {
+            Target::Page => on_pick(Picked::default()),
+            Target::Selection => evaluate(&webview, SELECTED, move |selection| {
+                if !selection.is_empty() {
+                    on_pick(Picked {
+                        selection,
+                        ..Picked::default()
+                    });
+                }
+            }),
+            Target::Link => {
+                let read = link.borrow().read.clone();
+                match read {
+                    Some(address) => follow(&link, address, &on_pick),
+                    None => link.borrow_mut().waiting = Some(on_pick),
+                }
             }
-        });
-        // SAFETY: evaluating a script in the page the menu was opened on; the block lives as long as the call needs.
-        unsafe {
-            webview.evaluateJavaScript_completionHandler(
-                &NSString::from_str("String(window.getSelection())"),
-                Some(&done),
-            )
-        };
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{is_page_menu, is_selection_menu};
+    use super::{is_menu_for, is_page_menu, Target};
 
     #[test]
     fn the_menu_for_the_page_itself_has_reload_and_nothing_for_a_selection_link_or_field() {
@@ -493,15 +629,32 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_for_selected_text_is_the_one_with_copy() {
-        assert!(is_selection_menu([
-            "WKMenuItemIdentifierLookUp",
-            "WKMenuItemIdentifierCopy"
-        ]));
-        assert!(!is_selection_menu([
-            "WKMenuItemIdentifierReload",
-            "WKMenuItemIdentifierGoBack"
-        ]));
-        assert!(!is_selection_menu([]));
+    fn the_menu_for_selected_text_is_the_one_with_a_copy_entry_that_can_be_picked() {
+        let selected = [
+            ("WKMenuItemIdentifierLookUp", true),
+            ("WKMenuItemIdentifierCopy", true),
+        ];
+        assert!(is_menu_for(Target::Selection, &selected));
+        let empty_field = [
+            ("WKMenuItemIdentifierCopy", false),
+            ("WKMenuItemIdentifierPaste", true),
+        ];
+        assert!(!is_menu_for(Target::Selection, &empty_field));
+    }
+
+    #[test]
+    fn a_selected_link_is_both_a_link_and_a_selection() {
+        let both = [
+            ("WKMenuItemIdentifierOpenLink", true),
+            ("WKMenuItemIdentifierOpenLinkInNewWindow", true),
+            ("WKMenuItemIdentifierCopy", true),
+        ];
+        assert!(is_menu_for(Target::Link, &both));
+        assert!(is_menu_for(Target::Selection, &both));
+        assert!(!is_menu_for(Target::Page, &both));
+        assert!(!is_menu_for(
+            Target::Link,
+            &[("WKMenuItemIdentifierReload", true)]
+        ));
     }
 }

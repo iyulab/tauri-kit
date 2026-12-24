@@ -7,6 +7,23 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 
 ## [Unreleased]
 
+### Added
+- `tauri-kit-webview`: `context_menu::add_item(webview, Target::Link, label, on_pick)` puts an item in the menu for a
+  link and hands over the address it goes to. On macOS the address of a link inside a frame of another site cannot be
+  read: it comes empty, and the web view then asks the app for a new window with that link.
+- The label of an item may be `None`, which leaves the item out of the menu that is opening.
+
+### Changed
+- **Breaking** — `tauri-kit-webview`: `context_menu::add_selection_item` and `add_page_item` are now one function,
+  `context_menu::add_item`, with a `Target`. Migration: `add_selection_item(w, label, f)` becomes
+  `add_item(w, Target::Selection, move || Some(label()), f)`, `add_page_item(w, label, f)` becomes
+  `add_item(w, Target::Page, move || Some(label()), move |_| f())`.
+
+### Fixed
+- Several items in one context menu stand in the order they were added on Windows too; they came out reversed.
+- On macOS, an item for selected text no longer shows in the menu of a field with nothing selected, and gets the text
+  selected in a field. The page's scripts can no longer change the text it gets.
+
 ## [0.36.2] - 2026-12-23
 
 ### Fixed
