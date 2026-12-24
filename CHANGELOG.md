@@ -7,6 +7,8 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-24
+
 ### Added
 - `tauri-kit-webview`: `context_menu::add_item(webview, Target::Link, label, on_pick)` puts an item in the menu for a
   link and hands over the address it goes to. On macOS the address of a link inside a frame of another site cannot be
@@ -1174,6 +1176,7 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 - `tauri-kit-sidecar`: bundled helper processes without a console window, stopped together with
   everything they start, with readiness waits that notice a crash.
 
+[0.37.0]: https://github.com/iyulab/tauri-kit/compare/v0.36.2...v0.37.0
 [0.36.2]: https://github.com/iyulab/tauri-kit/compare/v0.36.1...v0.36.2
 [0.36.1]: https://github.com/iyulab/tauri-kit/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/iyulab/tauri-kit/compare/v0.35.3...v0.36.0
