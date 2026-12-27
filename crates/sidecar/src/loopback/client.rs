@@ -360,6 +360,11 @@ impl Transport for SocketTransport {
         let deadline = timeout.not_zero().map(|t| std::time::Instant::now() + *t);
         loop {
             if self.connection.is_closed() {
+                // The closer's shutdown came from another thread while a read was in flight, and
+                // Windows may not act on it until that read returns. Shutting again here, on the
+                // reading thread with no read pending, makes the backend see the disconnect now
+                // rather than when the stream is dropped.
+                let _ = self.socket.shutdown(Shutdown::Both);
                 return Err(ureq::Error::Io(std::io::Error::new(
                     std::io::ErrorKind::ConnectionAborted,
                     "the stream was closed",
