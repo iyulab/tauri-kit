@@ -9,9 +9,35 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 
 ### Fixed
 - `tauri-kit-sidecar` streamed answers: closing a quiet stream from another thread now ends the connection as soon as
-  the read returns, not only when the stream is dropped. On some Windows machines the closer's shutdown, made while a
-  read was waiting on the socket, did not reach the backend, so the backend kept the connection open until the stream
-  was dropped. The reading thread now shuts the socket itself when it sees the close.
+  the read returns, not only when the stream is dropped. On some Windows machines a backend was now and then seen to
+  miss a close made while a read was waiting on the socket. The reading thread now shuts the socket too when it sees
+  the close.
+
+## [0.37.0] - 2026-12-24
+
+### Added
+- `tauri-kit-webview`: `context_menu::add_item(webview, Target::Link, label, on_pick)` puts an item in the menu for a
+  link and hands over the address it goes to. On macOS the address of a link inside a frame of another site cannot be
+  read: it comes empty, and the web view then asks the app for a new window with that link.
+- The label of an item may be `None`, which leaves the item out of the menu that is opening.
+
+### Changed
+- **Breaking** — `tauri-kit-webview`: `context_menu::add_selection_item` and `add_page_item` are now one function,
+  `context_menu::add_item`, with a `Target`. Migration: `add_selection_item(w, label, f)` becomes
+  `add_item(w, Target::Selection, move || Some(label()), f)`, `add_page_item(w, label, f)` becomes
+  `add_item(w, Target::Page, move || Some(label()), move |_| f())`.
+
+### Fixed
+- Several items in one context menu stand in the order they were added on Windows too; they came out reversed.
+- On macOS, an item for selected text no longer shows in the menu of a field with nothing selected, and gets the text
+  selected in a field. The page's scripts can no longer change the text it gets.
+
+## [0.36.2] - 2026-12-23
+
+### Fixed
+- `tauri-kit-diagnostics`: a report sent to Application Insights no longer gets a location. `Sink::envelope` — so
+  `Sink::send_pending` too — now carries `ai.location.ip: 0.0.0.0`, as `Sink::event_item` already did; without it the
+  service derived a city, region and country from the connection's address and stored them beside the report.
 
 ## [0.36.1] - 2026-12-12
 
@@ -1156,6 +1182,8 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 - `tauri-kit-sidecar`: bundled helper processes without a console window, stopped together with
   everything they start, with readiness waits that notice a crash.
 
+[0.37.0]: https://github.com/iyulab/tauri-kit/compare/v0.36.2...v0.37.0
+[0.36.2]: https://github.com/iyulab/tauri-kit/compare/v0.36.1...v0.36.2
 [0.36.1]: https://github.com/iyulab/tauri-kit/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/iyulab/tauri-kit/compare/v0.35.3...v0.36.0
 [0.35.3]: https://github.com/iyulab/tauri-kit/compare/v0.35.2...v0.35.3

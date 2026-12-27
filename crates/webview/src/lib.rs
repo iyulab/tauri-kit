@@ -54,9 +54,9 @@
 //!
 //! A seventh is for apps that act on what the person selected in a page:
 //!
-//! - **An item of the app's own in the context menu for selected text.** [`context_menu::add_selection_item`] extends the
-//!   web view's own menu (WebView2's `ContextMenuRequested`, a macOS web view's `willOpenMenu:withEvent:`) instead of a page
-//!   replacing it and losing copy, paste and the platform's other entries, and hands the app the selected text.
+//! - **Items of the app's own in the context menu** for selected text, a link and the page. [`context_menu::add_item`]
+//!   extends the web view's own menu (WebView2's `ContextMenuRequested`, a macOS web view's `willOpenMenu:withEvent:`) instead
+//!   of a page replacing it and losing copy, paste and the platform's other entries, and hands the app the text or the link.
 //!
 //! An eighth is for apps that start through a launcher or run from where an updater put them:
 //!

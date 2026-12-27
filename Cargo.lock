@@ -1030,6 +1030,7 @@ dependencies = [
  "block2",
  "objc2",
  "objc2-app-kit",
+ "objc2-core-foundation",
  "objc2-foundation",
 ]
 
@@ -1527,7 +1528,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-kit-credentials"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "apple-native-keyring-store",
  "keyring-core",
@@ -1537,7 +1538,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-kit-diagnostics"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
@@ -1552,7 +1553,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-kit-dialog"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1562,7 +1563,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-kit-fs"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "dunce",
  "libc",
@@ -1573,14 +1574,14 @@ dependencies = [
 
 [[package]]
 name = "tauri-kit-locale"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "tauri-kit-notification"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "block2",
  "objc2",
@@ -1592,7 +1593,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-kit-sidecar"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "getrandom 0.4.3",
  "http",
@@ -1605,7 +1606,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-kit-state"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "getrandom 0.4.3",
  "serde",
@@ -1616,7 +1617,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-kit-update"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1628,7 +1629,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-kit-watch"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "notify",
  "tauri-kit-fs",
@@ -1637,7 +1638,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-kit-webview"
-version = "0.36.1"
+version = "0.37.0"
 dependencies = [
  "block2",
  "objc2",
