@@ -171,7 +171,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let on_main = MainThreadMarker::new().is_some();
             let written = std::fs::read(&shown).unwrap_or_default();
             let ok = match (&outcome, close_early) {
-                (Ok(()), false) => written.starts_with(b"%PDF-") && on_main,
+                // Found under the very name asked for: a file made through a URL gets a decomposed one.
+                (Ok(()), false) => written.starts_with(b"%PDF-") && on_main && listed(&shown),
                 (Err(PdfError::Abandoned), true) => true,
                 _ => false,
             };
@@ -196,6 +197,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(not(any(windows, target_os = "macos")))]
 fn main() {
     eprintln!("printing to PDF is implemented for Windows and macOS only");
+}
+
+/// Whether the folder lists `file` under exactly this name.
+#[cfg(target_os = "macos")]
+fn listed(file: &std::path::Path) -> bool {
+    let folder = match file.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => std::path::Path::new("."),
+    };
+    std::fs::read_dir(folder).is_ok_and(|mut entries| {
+        entries.any(|entry| entry.is_ok_and(|entry| Some(&*entry.file_name()) == file.file_name()))
+    })
 }
 
 #[cfg(any(windows, target_os = "macos"))]

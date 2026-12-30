@@ -494,6 +494,7 @@ mod mac {
     use std::path::{Path, PathBuf};
     use std::ptr::NonNull;
     use std::rc::Rc;
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::{Duration, Instant};
 
     /// The name of this module's script world. A world's globals belong to one document, so a mark
@@ -510,6 +511,9 @@ mod mac {
         web_view: Weak<WKWebView>,
         settings: PdfSettings,
         out: PathBuf,
+        /// Where the print system writes, until the file is whole: it takes a URL, and a URL turns
+        /// the letters of `out`'s name into separate parts.
+        written: PathBuf,
         deadline: Instant,
         done: Done,
     }
@@ -565,10 +569,14 @@ mod mac {
             if let Some(web_view) = print.web_view.load() {
                 set_backgrounds(&web_view, self.ivars().backgrounds_before);
             }
-            print.done.finish(match success && print.out.is_file() {
-                true => Ok(()),
+            let outcome = match success && print.written.is_file() {
+                true => std::fs::rename(&print.written, &print.out)
+                    .map_err(|e| PdfError::WebView(format!("{}: {e}", print.out.display()))),
                 false => Err(PdfError::NotWritten),
-            });
+            };
+            // Nothing is there after a rename; a print that failed may have left a part.
+            let _ = remove(&print.written);
+            print.done.finish(outcome);
         }
     }
 
@@ -601,6 +609,7 @@ mod mac {
             web_view: Weak::new(web_view),
             settings: settings.clone(),
             out: out.to_owned(),
+            written: beside(out),
             deadline: Instant::now() + settings.ready_timeout,
             done: Done::new(on_done),
         });
@@ -688,10 +697,10 @@ mod mac {
             return print.done.finish(Err(PdfError::Abandoned));
         };
         // A file from before would pass for this print's.
-        if let Err(e) = remove(&print.out) {
+        if let Err(e) = remove(&print.written) {
             return print.done.finish(Err(PdfError::WebView(format!(
                 "{}: {e}",
-                print.out.display()
+                print.written.display()
             ))));
         }
         let backgrounds_before = backgrounds(&web_view).unwrap_or(false);
@@ -710,7 +719,7 @@ mod mac {
         // SAFETY: a live web view and its window on the main thread; the delegate is held until it is told.
         unsafe {
             let operation =
-                web_view.printOperationWithPrintInfo(&print_info(&print.settings, &print.out));
+                web_view.printOperationWithPrintInfo(&print_info(&print.settings, &print.written));
             operation.setShowsPrintPanel(false);
             operation.setShowsProgressPanel(false);
             // The printing view starts with no size, and prints nothing then.
@@ -750,6 +759,16 @@ mod mac {
         info.setHorizontallyCentered(false);
         info.setVerticallyCentered(false);
         info
+    }
+
+    /// A name of this print's own next to `out`, in letters a URL leaves alone.
+    fn beside(out: &Path) -> PathBuf {
+        static PRINTS: AtomicU32 = AtomicU32::new(0);
+        out.with_file_name(format!(
+            ".print-{}-{}.pdf",
+            std::process::id(),
+            PRINTS.fetch_add(1, Ordering::Relaxed)
+        ))
     }
 
     fn remove(path: &Path) -> std::io::Result<()> {

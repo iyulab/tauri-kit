@@ -12,7 +12,8 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
   panel hands the name over decomposed, and a file created so shows on Windows and on the web in pieces.
 - `tauri-kit-webview`: `pdf::print_to_pdf` prints to a PDF file on macOS too, with the same settings and outcomes: no
   dialog, from a hidden window, laid out at 96 CSS pixels to the inch as on Windows. It takes the `WKWebView`
-  (`with_webview`'s `inner()`) where the Windows one takes the controller. Backgrounds need macOS 13.3 or later.
+  (`with_webview`'s `inner()`) where the Windows one takes the controller. Backgrounds need macOS 13.3 or later. The file
+  appears under the name asked for once it is whole; a print that fails leaves an older file of that name as it was.
 
 ### Fixed
 - `tauri-kit-fs`: on macOS and Linux an atomic write no longer leaves the file readable by its owner alone. A replaced
