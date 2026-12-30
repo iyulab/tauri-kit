@@ -8,11 +8,17 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 ## [Unreleased]
 
 ### Added
+- `tauri-kit-fs`: `composed_name(path)` writes the last part of a path with composed characters (Unicode NFC). A macOS save
+  panel hands the name over decomposed, and a file created so shows on Windows and on the web in pieces.
 - `tauri-kit-webview`: `pdf::print_to_pdf` prints to a PDF file on macOS too, with the same settings and outcomes: no
   dialog, from a hidden window, laid out at 96 CSS pixels to the inch as on Windows. It takes the `WKWebView`
-  (`with_webview`'s `inner()`) where the Windows one takes the controller. Backgrounds need macOS 13.3 or later.
+  (`with_webview`'s `inner()`) where the Windows one takes the controller. Backgrounds need macOS 13.3 or later. The file
+  appears under the name asked for once it is whole; a print that fails leaves an older file of that name as it was.
 
 ### Fixed
+- `tauri-kit-fs`: on macOS and Linux an atomic write no longer leaves the file readable by its owner alone. A replaced
+  file keeps the permissions it had; a new one gets what the umask gives any new file. Whoever relied on a new file being
+  private must create it so before writing.
 - `tauri-kit-sidecar` streamed answers: closing a quiet stream from another thread now ends the connection as soon as
   the read returns, not only when the stream is dropped. On some Windows machines a backend was now and then seen to
   miss a close made while a read was waiting on the socket. The reading thread now shuts the socket too when it sees

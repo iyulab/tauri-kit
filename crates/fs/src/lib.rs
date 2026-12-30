@@ -40,6 +40,9 @@
 //! found by [`free_path`] and taken by [`claim_free_path`], which moves on if another program takes
 //! the name first. [`is_taken`] is the test both use: a link that points nowhere is taken too.
 //!
+//! macOS hands over the name typed in a save panel taken apart (`한` as `ㅎㅏㄴ`), which other systems then show in
+//! pieces; [`composed_name`] puts it together.
+//!
 //! [`Writer`] holds the options — staging directory, temp-file prefix, patience — for apps that
 //! write the same way from several places.
 //!
@@ -68,7 +71,7 @@ pub use conflict::{conflict_copy_of, conflict_copy_of_on};
 pub use root::{is_outside, Root};
 pub use trash::has_trash;
 mod name;
-pub use name::{claim_free_path, free_path, is_taken, NameKind, CLAIM_TRIES};
+pub use name::{claim_free_path, composed_name, free_path, is_taken, NameKind, CLAIM_TRIES};
 
 /// Prefix of every temporary file this crate creates, unless the app chooses its own with
 /// [`Writer::temp_prefix`]. [`sweep_staging`] removes only files that carry it, so a staging
@@ -81,7 +84,8 @@ pub const DEFAULT_PATIENCE: Duration = Duration::from_secs(1);
 /// Replaces `path` with `content` so that a crash leaves either the old or the new content.
 ///
 /// The temporary file is created beside the target, which guarantees the same volume. Missing
-/// parent directories are created.
+/// parent directories are created. On Unix a replaced file keeps its permissions, and a new one gets
+/// those any new file gets (the umask decides): to keep a new file its owner's alone, create it so first.
 pub fn write_atomic(path: &Path, content: &[u8]) -> io::Result<()> {
     Writer::new().write(path, content)
 }
@@ -94,6 +98,26 @@ pub fn write_atomic(path: &Path, content: &[u8]) -> io::Result<()> {
 /// missing.
 pub fn write_atomic_staged(path: &Path, content: &[u8], staging: &Path) -> io::Result<()> {
     Writer::new().staging(staging).write(path, content)
+}
+
+/// What a program's own new file gets: everything the umask leaves. A temporary file is otherwise its owner's alone, and
+/// the rename would carry that to a document the person means to share.
+#[cfg(unix)]
+fn new_file_permissions() -> fs::Permissions {
+    use std::os::unix::fs::PermissionsExt;
+    fs::Permissions::from_mode(0o666)
+}
+
+/// A file that is replaced stays as open or as closed as it was. Set before the content is written, so what is private is
+/// never readable meanwhile.
+#[cfg(unix)]
+fn keep_permissions(path: &Path, tmp: &fs::File) -> io::Result<()> {
+    match fs::metadata(path) {
+        Ok(target) if target.is_file() => tmp.set_permissions(target.permissions()),
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
 /// Creates `path` with `content`, crash-safe like [`write_atomic`], but only if nothing is there.
@@ -545,10 +569,14 @@ impl Writer {
         }
 
         let tmp = patiently_for(self.patience, || {
-            tempfile::Builder::new()
-                .prefix(&self.prefix)
-                .tempfile_in(temp_dir)
+            let mut builder = tempfile::Builder::new();
+            builder.prefix(&self.prefix);
+            #[cfg(unix)]
+            builder.permissions(new_file_permissions());
+            builder.tempfile_in(temp_dir)
         })?;
+        #[cfg(unix)]
+        keep_permissions(path, tmp.as_file())?;
         let mut tmp = self.observe(Step::Created, tmp)?;
         tmp.write_all(content)?;
         let tmp = self.observe(Step::Written, tmp)?;
@@ -986,6 +1014,28 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read_to_string(&f).unwrap(), "mine");
         assert!(names(&staging).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_written_file_is_as_open_as_any_other_and_a_replaced_one_as_it_was() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+        let any = dir.path().join("any");
+        fs::write(&any, "x").unwrap();
+        let new = dir.path().join("new");
+        write_atomic(&new, b"x").unwrap();
+        assert_eq!(mode(&new), mode(&any));
+        write_atomic_new(&dir.path().join("other"), b"x").unwrap();
+        assert_eq!(mode(&dir.path().join("other")), mode(&any));
+
+        for kept in [0o600, 0o640, 0o755] {
+            fs::set_permissions(&new, fs::Permissions::from_mode(kept)).unwrap();
+            write_atomic(&new, b"y").unwrap();
+            assert_eq!(mode(&new), kept);
+        }
     }
 
     #[cfg(unix)]

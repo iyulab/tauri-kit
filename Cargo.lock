@@ -1568,6 +1568,7 @@ version = "0.37.0"
 dependencies = [
  "dunce",
  "libc",
+ "objc2-foundation",
  "serde_json",
  "tempfile",
  "windows-sys 0.61.2",
