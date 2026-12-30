@@ -1,6 +1,6 @@
-//! Prints a small report to a PDF file through a hidden WebView2 window, the way an app prints from
-//! a window it made for printing: `cargo run -p tauri-kit-webview --example print_to_pdf [<out.pdf>]`.
-//! Windows only; it needs the WebView2 runtime and a desktop session.
+//! Prints a small report to a PDF file through a hidden window, the way an app prints from a window
+//! it made for printing: `cargo run -p tauri-kit-webview --example print_to_pdf [<out.pdf>]`.
+//! Windows (it needs the WebView2 runtime) and macOS; both need a desktop session.
 //!
 //! With `--close-early` the window is closed right after the print starts, and the run checks that
 //! the outcome is `PdfError::Abandoned`, once: `... --example print_to_pdf -- --close-early`.
@@ -23,23 +23,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let close_early = std::env::args_os().any(|a| a == "--close-early");
-    let out = std::env::args_os()
-        .skip(1)
-        .find(|a| a != "--close-early")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("print_to_pdf-example.pdf"));
-    let _ = std::fs::remove_file(&out);
-
-    // A report with what printing has to survive: a `#` colour (a data URL would end the document
-    // there), a background, text outside ASCII, and enough rows for a second page.
-    let rows: String = (1..=60)
-        .map(|i| format!("<tr><td>{i}</td><td>Item {i} — Ünïcödé</td><td style=\"background:#e8f0fe\">{}</td></tr>", i * 7))
-        .collect();
-    let html = format!(
-        "<!doctype html><meta charset=\"utf-8\"><style>body{{font-family:sans-serif;color:#1a1a1a}}\
-         h1{{background:#204080;color:#fff;padding:8px}}td{{border:1px solid #ccc;padding:4px}}</style>\
-         <h1>Report</h1><table>{rows}</table>"
-    );
+    let out = out_file();
 
     // SAFETY: plain Win32 and COM set-up calls on this thread, which owns the window and pumps it.
     unsafe {
@@ -101,7 +85,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let (tx, rx) = mpsc::channel();
         print_to_pdf(
             &controller,
-            Source::Html(html),
+            Source::Html(report()),
             &PdfSettings::a4(),
             &out,
             move |outcome| {
@@ -137,7 +121,104 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    use objc2::{MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::{
+        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSWindow,
+        NSWindowStyleMask,
+    };
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    use objc2_web_kit::{WKWebView, WKWebViewConfiguration};
+    use tauri_kit_webview::pdf::{print_to_pdf, PdfError, PdfSettings, Source};
+
+    let close_early = std::env::args_os().any(|a| a == "--close-early");
+    let out = out_file();
+    let mtm = MainThreadMarker::new().ok_or("the main thread")?;
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+
+    let page = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(794.0, 1123.0));
+    // Never shown: the report window is hidden, as an app's printing window is.
+    // SAFETY: a window and a web view made and used on the main thread.
+    let (window, web_view) = unsafe {
+        let window = NSWindow::initWithContentRect_styleMask_backing_defer(
+            NSWindow::alloc(mtm),
+            page,
+            NSWindowStyleMask::Titled,
+            NSBackingStoreType::Buffered,
+            false,
+        );
+        window.setReleasedWhenClosed(false);
+        let web_view = WKWebView::initWithFrame_configuration(
+            WKWebView::alloc(mtm),
+            page,
+            &WKWebViewConfiguration::new(mtm),
+        );
+        window.setContentView(Some(&web_view));
+        (window, web_view)
+    };
+
+    let started = std::time::Instant::now();
+    let shown = out.clone();
+    print_to_pdf(
+        &web_view,
+        Source::Html(report()),
+        &PdfSettings::a4(),
+        &out,
+        move |outcome| {
+            let ms = started.elapsed().as_millis();
+            let on_main = MainThreadMarker::new().is_some();
+            let written = std::fs::read(&shown).unwrap_or_default();
+            let ok = match (&outcome, close_early) {
+                (Ok(()), false) => written.starts_with(b"%PDF-") && on_main,
+                (Err(PdfError::Abandoned), true) => true,
+                _ => false,
+            };
+            println!(
+                "{outcome:?} in {ms} ms, main thread: {on_main}, {} ({} bytes)",
+                shown.display(),
+                written.len()
+            );
+            std::process::exit(if ok { 0 } else { 1 });
+        },
+    )?;
+    if close_early {
+        // The window an app closes while its report prints.
+        window.setContentView(None);
+        window.close();
+        drop(web_view);
+    }
+    app.run();
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn main() {
-    eprintln!("printing to PDF is implemented for WebView2 (Windows) only");
+    eprintln!("printing to PDF is implemented for Windows and macOS only");
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn out_file() -> std::path::PathBuf {
+    let out = std::env::args_os()
+        .skip(1)
+        .find(|a| a != "--close-early")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("print_to_pdf-example.pdf"));
+    let _ = std::fs::remove_file(&out);
+    out
+}
+
+/// A report with what printing has to survive: a `#` colour (a data URL would end the document
+/// there), a background, text outside ASCII, and enough rows for a second page.
+#[cfg(any(windows, target_os = "macos"))]
+fn report() -> String {
+    let rows: String = (1..=60)
+        .map(|i| format!("<tr><td>{i}</td><td>Item {i} — Ünïcödé</td><td style=\"background:#e8f0fe\">{}</td></tr>", i * 7))
+        .collect();
+    format!(
+        "<!doctype html><meta charset=\"utf-8\"><style>body{{font-family:sans-serif;color:#1a1a1a}}\
+         h1{{background:#204080;color:#fff;padding:8px}}td{{border:1px solid #ccc;padding:4px}}</style>\
+         <h1>Report</h1><table>{rows}</table>"
+    )
 }

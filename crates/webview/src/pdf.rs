@@ -2,8 +2,8 @@
 //!
 //! An app that writes reports — a document the person saves, attaches or archives — needs the page it
 //! already draws as a PDF file, without the print dialog and without a second browser engine. The web
-//! view can do it: WebView2's `PrintToPdf` with print settings (page size, orientation, margins,
-//! backgrounds). [`print_to_pdf`] drives it on a window the app made, either on the document the
+//! view can do it: WebView2's `PrintToPdf`, or a macOS web view's print operation saved to a file, with
+//! print settings (page size, orientation, margins, backgrounds). [`print_to_pdf`] drives it on a window the app made, either on the document the
 //! window shows or on HTML the app hands over ([`Source::Html`] — put in with `NavigateToString`, not
 //! a data URL, which ends the document at its first `#`).
 //!
@@ -17,8 +17,10 @@
 //! different ones), and only the app knows those. Nothing else should navigate that window while it
 //! prints.
 //!
-//! WebView2 only, for now. [`PdfSettings`] is written in terms a macOS web view's paginated printing
-//! takes as well, so a macOS counterpart can take the same settings.
+//! On macOS [`print_to_pdf`] takes the `WKWebView`, which must be in a window (a hidden one will do),
+//! and leaves its navigation delegate alone. Both web views lay a page out at 96 CSS pixels to the
+//! inch, so the same settings give the same page; the lines on it are broken by each system's own fonts.
+//! Backgrounds need macOS 13.3.
 
 use std::fmt;
 use std::time::Duration;
@@ -156,7 +158,7 @@ pub enum Source {
     /// The document the window shows now.
     Current,
     /// This HTML, put in the window as its document first. WebView2 takes at most 2 MB of it —
-    /// [`PdfError::TooLarge`] beyond; put a larger report in a file and navigate to it instead.
+    /// [`PdfError::TooLarge`] beyond (macOS sets no limit); put a larger report in a file and navigate to it instead.
     Html(String),
 }
 
@@ -212,7 +214,7 @@ fn html_fits(html: &str) -> bool {
 /// The script that answers `"ready"` once the page has loaded and its fonts are in, or `"timeout"`
 /// after `timeout`. Run with the DevTools protocol's `Runtime.evaluate` and `awaitPromise`, which
 /// waits for the promise — a plain script run hands back a promise as an empty object.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 fn ready_script(timeout: Duration) -> String {
     let ms = timeout.as_millis().min(u32::MAX as u128);
     format!(
@@ -250,13 +252,13 @@ fn evaluate_params(script: &str) -> String {
 /// The outcome callback, called at most once — and, if the web view lets go of every step still
 /// holding it without reporting (the window closed mid-print releases its pending handlers
 /// uncalled), called with [`PdfError::Abandoned`] when the last holder goes.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 struct Done(std::cell::RefCell<Option<OnDone>>);
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 type OnDone = Box<dyn FnOnce(Result<(), PdfError>)>;
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 impl Done {
     fn new(on_done: impl FnOnce(Result<(), PdfError>) + 'static) -> Self {
         Done(std::cell::RefCell::new(Some(Box::new(on_done))))
@@ -270,7 +272,7 @@ impl Done {
     }
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 impl Drop for Done {
     fn drop(&mut self) {
         if let Some(on_done) = self.0.get_mut().take() {
@@ -469,6 +471,316 @@ pub fn print_to_pdf(
         }
     }
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub use mac::print_to_pdf;
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::{ready_script, Done, PdfError, PdfSettings, Source};
+    use block2::RcBlock;
+    use objc2::rc::{Retained, Weak};
+    use objc2::runtime::AnyObject;
+    use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMarker};
+    use objc2_app_kit::{
+        NSPaperOrientation, NSPrintInfo, NSPrintJobSavingURL, NSPrintOperation, NSPrintSaveJob,
+    };
+    use objc2_foundation::{
+        NSError, NSMutableDictionary, NSObject, NSObjectProtocol, NSSize, NSString, NSTimer, NSURL,
+    };
+    use objc2_web_kit::{WKContentWorld, WKWebView};
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+    use std::ptr::NonNull;
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
+
+    /// The name of this module's script world. A world's globals belong to one document, so a mark
+    /// left there says whether the document a script runs in is still the one from before.
+    const WORLD: &str = "tauri-kit-pdf";
+    /// Points per inch — the unit of the print settings. WebKit itself lays a printed page out at 96
+    /// CSS pixels to the inch, so nothing is scaled here.
+    const POINTS: f64 = 72.0;
+    /// How long to wait before asking a page that is not there yet again.
+    const ASK_AGAIN_SECONDS: f64 = 0.02;
+
+    /// One print, from the settings to the file.
+    struct Print {
+        web_view: Weak<WKWebView>,
+        settings: PdfSettings,
+        out: PathBuf,
+        deadline: Instant,
+        done: Done,
+    }
+
+    pub struct ReportIvars {
+        /// The print this reports for, and this object itself: a print operation does not keep its
+        /// delegate. Both are let go when the operation reports.
+        held: RefCell<Option<(Rc<Print>, Retained<Report>)>>,
+        backgrounds_before: bool,
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[ivars = ReportIvars]
+        #[name = "TauriKitPdfReport"]
+        struct Report;
+
+        unsafe impl NSObjectProtocol for Report {}
+
+        impl Report {
+            /// Called on the thread the operation printed on, not the main one: nothing here is touched but
+            /// the object itself, which passes the word on.
+            #[unsafe(method(printOperationDidRun:success:contextInfo:))]
+            fn did_run(&self, _operation: &NSPrintOperation, success: bool, _context: *mut std::ffi::c_void) {
+                let told = match success {
+                    true => sel!(printed),
+                    false => sel!(notPrinted),
+                };
+                // SAFETY: both selectors are this object's own and take nothing; the call keeps the object until it is made.
+                let _: () = unsafe {
+                    msg_send![self, performSelectorOnMainThread: told, withObject: Option::<&AnyObject>::None, waitUntilDone: false]
+                };
+            }
+
+            #[unsafe(method(printed))]
+            fn printed(&self) {
+                self.report(true);
+            }
+
+            #[unsafe(method(notPrinted))]
+            fn not_printed(&self) {
+                self.report(false);
+            }
+        }
+    );
+
+    impl Report {
+        /// On the main thread, where the print was started.
+        fn report(&self, success: bool) {
+            let Some((print, _this)) = self.ivars().held.borrow_mut().take() else {
+                return;
+            };
+            if let Some(web_view) = print.web_view.load() {
+                set_backgrounds(&web_view, self.ivars().backgrounds_before);
+            }
+            print.done.finish(match success && print.out.is_file() {
+                true => Ok(()),
+                false => Err(PdfError::NotWritten),
+            });
+        }
+    }
+
+    /// Prints `source` from `web_view` to the PDF file `out`, laid out by `settings`, and calls
+    /// `on_done` once with the outcome. Call it on the main thread, with a web view that is in a
+    /// window (hidden or not); it starts the work and returns.
+    ///
+    /// An error returned here was found before anything started, and `on_done` is not called. Once
+    /// this returns `Ok`, `on_done` is called once — with [`PdfError::Abandoned`] if the web view
+    /// goes away before the page is ready.
+    pub fn print_to_pdf(
+        web_view: &WKWebView,
+        source: Source,
+        settings: &PdfSettings,
+        out: &Path,
+        on_done: impl FnOnce(Result<(), PdfError>) + 'static,
+    ) -> Result<(), PdfError> {
+        settings.check().map_err(PdfError::Settings)?;
+        let failed = |why: &str| Err(PdfError::WebView(why.to_owned()));
+        let Some(mtm) = MainThreadMarker::new() else {
+            return failed("printing starts on the main thread");
+        };
+        if web_view.window().is_none() {
+            return failed("the web view is not in a window");
+        }
+        if backgrounds(web_view).is_none() && settings.print_backgrounds {
+            return failed("this macOS cannot print backgrounds (13.3 or later can)");
+        }
+        let print = Rc::new(Print {
+            web_view: Weak::new(web_view),
+            settings: settings.clone(),
+            out: out.to_owned(),
+            deadline: Instant::now() + settings.ready_timeout,
+            done: Done::new(on_done),
+        });
+        if let Source::Html(html) = source {
+            // The mark reaches the page before the new document does. No delegate is taken to hear of
+            // the load: the web view has one navigation delegate, and it is the app's.
+            // SAFETY: the caller's live web view, on the main thread.
+            unsafe {
+                let world = WKContentWorld::worldWithName(&NSString::from_str(WORLD), mtm);
+                web_view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
+                    &NSString::from_str("globalThis.before = true;"),
+                    None,
+                    None,
+                    &world,
+                    None,
+                );
+                web_view.loadHTMLString_baseURL(&NSString::from_str(&html), None);
+            }
+        }
+        when_ready(print, mtm);
+        Ok(())
+    }
+
+    /// Asks the page whether it is ready, until it is or the time is up, then prints.
+    fn when_ready(print: Rc<Print>, mtm: MainThreadMarker) {
+        // Gone: dropping the print reports `Abandoned`.
+        let Some(web_view) = print.web_view.load() else {
+            return;
+        };
+        let left = print.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return print.done.finish(Err(PdfError::NotReady));
+        }
+        let body = NSString::from_str(&ask(left));
+        let answered = RcBlock::new(move |answer: *mut AnyObject, _error: *mut NSError| {
+            // SAFETY: the answer is an object or null for the length of this call.
+            let answer = unsafe { answer.as_ref() }
+                .and_then(|answer| answer.downcast_ref::<NSString>())
+                .map(ToString::to_string);
+            match answer.as_deref() {
+                Some("ready") => start(&print),
+                Some("timeout") => print.done.finish(Err(PdfError::NotReady)),
+                // Still the old document, or the script went away with it.
+                _ => ask_again(print.clone(), mtm),
+            }
+        });
+        // SAFETY: a live web view on the main thread; the world is this module's own.
+        unsafe {
+            let world = WKContentWorld::worldWithName(&NSString::from_str(WORLD), mtm);
+            web_view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
+                &body,
+                None,
+                None,
+                &world,
+                Some(&answered),
+            );
+        }
+    }
+
+    fn ask(left: Duration) -> String {
+        format!(
+            "if (globalThis.before) return 'before';\nreturn await {};",
+            ready_script(left)
+        )
+    }
+
+    fn ask_again(print: Rc<Print>, mtm: MainThreadMarker) {
+        let print = RefCell::new(Some(print));
+        let block = RcBlock::new(move |_timer: NonNull<NSTimer>| {
+            if let Some(print) = print.borrow_mut().take() {
+                when_ready(print, mtm);
+            }
+        });
+        // SAFETY: a one-shot timer on the main run loop; the block runs on this thread.
+        unsafe {
+            NSTimer::scheduledTimerWithTimeInterval_repeats_block(ASK_AGAIN_SECONDS, false, &block)
+        };
+    }
+
+    fn start(print: &Rc<Print>) {
+        let Some(web_view) = print.web_view.load() else {
+            return;
+        };
+        let Some(window) = web_view.window() else {
+            return print.done.finish(Err(PdfError::Abandoned));
+        };
+        // A file from before would pass for this print's.
+        if let Err(e) = remove(&print.out) {
+            return print.done.finish(Err(PdfError::WebView(format!(
+                "{}: {e}",
+                print.out.display()
+            ))));
+        }
+        let backgrounds_before = backgrounds(&web_view).unwrap_or(false);
+        set_backgrounds(&web_view, print.settings.print_backgrounds);
+
+        let report: Retained<Report> = {
+            let this = Report::alloc().set_ivars(ReportIvars {
+                held: RefCell::new(None),
+                backgrounds_before,
+            });
+            // SAFETY: NSObject's initializer.
+            unsafe { msg_send![super(this), init] }
+        };
+        *report.ivars().held.borrow_mut() = Some((print.clone(), report.clone()));
+
+        // SAFETY: a live web view and its window on the main thread; the delegate is held until it is told.
+        unsafe {
+            let operation =
+                web_view.printOperationWithPrintInfo(&print_info(&print.settings, &print.out));
+            operation.setShowsPrintPanel(false);
+            operation.setShowsProgressPanel(false);
+            // The printing view starts with no size, and prints nothing then.
+            if let Some(view) = operation.view() {
+                view.setFrame(web_view.bounds());
+            }
+            // `runOperation` waits on this thread for pages this thread has to ask the web view for.
+            operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo(
+                &window,
+                Some(&report),
+                Some(sel!(printOperationDidRun:success:contextInfo:)),
+                std::ptr::null_mut(),
+            );
+        }
+    }
+
+    fn print_info(settings: &PdfSettings, out: &Path) -> Retained<NSPrintInfo> {
+        // SAFETY: an empty dictionary of the type the initializer takes, and a URL under the key that takes one.
+        let info = unsafe {
+            let info =
+                NSPrintInfo::initWithDictionary(NSPrintInfo::alloc(), &NSMutableDictionary::new());
+            info.setJobDisposition(NSPrintSaveJob);
+            let url = NSURL::fileURLWithPath(&NSString::from_str(&out.to_string_lossy()));
+            info.dictionary().insert(NSPrintJobSavingURL, &url);
+            info
+        };
+        let (width, height) = settings.page();
+        info.setOrientation(match width > height {
+            true => NSPaperOrientation::Landscape,
+            false => NSPaperOrientation::Portrait,
+        });
+        info.setPaperSize(NSSize::new(width * POINTS, height * POINTS));
+        info.setTopMargin(settings.margins.top * POINTS);
+        info.setRightMargin(settings.margins.right * POINTS);
+        info.setBottomMargin(settings.margins.bottom * POINTS);
+        info.setLeftMargin(settings.margins.left * POINTS);
+        info.setHorizontallyCentered(false);
+        info.setVerticallyCentered(false);
+        info
+    }
+
+    fn remove(path: &Path) -> std::io::Result<()> {
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether the web view prints backgrounds; `None` where macOS has no such setting (before 13.3).
+    fn backgrounds(web_view: &WKWebView) -> Option<bool> {
+        // SAFETY: the preferences of a live web view, on the main thread.
+        unsafe {
+            let preferences = web_view.configuration().preferences();
+            preferences
+                .respondsToSelector(sel!(setShouldPrintBackgrounds:))
+                .then(|| preferences.shouldPrintBackgrounds())
+        }
+    }
+
+    fn set_backgrounds(web_view: &WKWebView, on: bool) {
+        if backgrounds(web_view).is_some() {
+            // SAFETY: as above; the setting is there.
+            unsafe {
+                web_view
+                    .configuration()
+                    .preferences()
+                    .setShouldPrintBackgrounds(on)
+            };
+        }
+    }
 }
 
 #[cfg(test)]
