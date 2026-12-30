@@ -7,6 +7,8 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-30
+
 ### Added
 - `tauri-kit-fs`: `composed_name(path)` writes the last part of a path with composed characters (Unicode NFC). A macOS save
   panel hands the name over decomposed, and a file created so shows on Windows and on the web in pieces.
@@ -1193,6 +1195,7 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 - `tauri-kit-sidecar`: bundled helper processes without a console window, stopped together with
   everything they start, with readiness waits that notice a crash.
 
+[0.38.0]: https://github.com/iyulab/tauri-kit/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/iyulab/tauri-kit/compare/v0.36.2...v0.37.0
 [0.36.2]: https://github.com/iyulab/tauri-kit/compare/v0.36.1...v0.36.2
 [0.36.1]: https://github.com/iyulab/tauri-kit/compare/v0.36.0...v0.36.1
