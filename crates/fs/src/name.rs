@@ -27,6 +27,22 @@ pub enum NameKind<'a> {
     Folder,
 }
 
+/// `path` with its last part written with composed characters (Unicode NFC), as every other system writes it. On macOS a
+/// save panel hands a name over taken apart — `한글.pdf` as `ㅎㅏㄴㄱㅡㄹ.pdf`, `é` as `e` and an accent — and the
+/// file keeps it: another Mac shows it whole, but Windows, Linux and many web services show the pieces. Use the answer of a
+/// save dialog through this before creating the file. The folders above are left as they are written on disk; elsewhere than
+/// on macOS the path comes back unchanged.
+///
+/// macOS finds a file by either spelling, so replacing one that has the other still replaces it.
+pub fn composed_name(path: &Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+        let name = objc2_foundation::NSString::from_str(name);
+        return path.with_file_name(name.precomposedStringWithCanonicalMapping().to_string());
+    }
+    path.to_path_buf()
+}
+
 /// How many times [`claim_free_path`] looks for a free name again after the one it picked was
 /// taken before it could be used. Each retry means something else took a name within a moment;
 /// past this, something refuses every name — a disagreement about what "taken" means — and looping
@@ -115,6 +131,30 @@ pub fn claim_free_path<T>(
 mod tests {
     use super::*;
     use std::fs;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_name_taken_apart_is_put_together_and_the_folders_are_left() {
+        let apart = "\u{1112}\u{1161}\u{11ab}e\u{301}.pdf";
+        let folder = Path::new("/a/\u{1112}\u{1161}");
+        assert_eq!(
+            composed_name(&folder.join(apart)),
+            folder.join("\u{d55c}\u{e9}.pdf")
+        );
+        assert_eq!(
+            composed_name(Path::new("/a/plain.pdf")),
+            Path::new("/a/plain.pdf")
+        );
+        assert_eq!(composed_name(Path::new("/")), Path::new("/"));
+
+        let dir = tempfile::tempdir().unwrap();
+        crate::write_atomic(&composed_name(&dir.path().join(apart)), b"x").unwrap();
+        let names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["\u{d55c}\u{e9}.pdf"]);
+    }
 
     #[test]
     fn the_name_itself_when_free() {

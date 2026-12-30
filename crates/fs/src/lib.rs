@@ -40,6 +40,9 @@
 //! found by [`free_path`] and taken by [`claim_free_path`], which moves on if another program takes
 //! the name first. [`is_taken`] is the test both use: a link that points nowhere is taken too.
 //!
+//! macOS hands over the name typed in a save panel taken apart (`한` as `ㅎㅏㄴ`), which other systems then show in
+//! pieces; [`composed_name`] puts it together.
+//!
 //! [`Writer`] holds the options — staging directory, temp-file prefix, patience — for apps that
 //! write the same way from several places.
 //!
@@ -68,7 +71,7 @@ pub use conflict::{conflict_copy_of, conflict_copy_of_on};
 pub use root::{is_outside, Root};
 pub use trash::has_trash;
 mod name;
-pub use name::{claim_free_path, free_path, is_taken, NameKind, CLAIM_TRIES};
+pub use name::{claim_free_path, composed_name, free_path, is_taken, NameKind, CLAIM_TRIES};
 
 /// Prefix of every temporary file this crate creates, unless the app chooses its own with
 /// [`Writer::temp_prefix`]. [`sweep_staging`] removes only files that carry it, so a staging
