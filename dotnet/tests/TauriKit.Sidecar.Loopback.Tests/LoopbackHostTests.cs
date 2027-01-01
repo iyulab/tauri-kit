@@ -42,6 +42,18 @@ public sealed class LoopbackHostTests : IAsyncLifetime
         await _app.DisposeAsync();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Settings_files_are_watched_only_when_asked(bool asked)
+    {
+        string[] args = asked ? ["--hostBuilder:reloadConfigOnChange=true"] : [];
+        var files = ((Microsoft.Extensions.Configuration.IConfigurationBuilder)LoopbackHost.CreateSlimBuilder(args).Configuration)
+            .Sources.OfType<Microsoft.Extensions.Configuration.FileConfigurationSource>().ToList();
+        Assert.NotEmpty(files);
+        Assert.All(files, file => Assert.Equal(asked, file.ReloadOnChange));
+    }
+
     [Fact]
     public void Listens_on_the_loopback_address_only_on_a_port_the_system_picked()
     {

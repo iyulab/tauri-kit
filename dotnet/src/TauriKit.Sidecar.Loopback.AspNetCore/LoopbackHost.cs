@@ -43,10 +43,13 @@ public static class LoopbackHost
     /// A slim web application builder with no logging providers (a sidecar's console is the app's
     /// pipe, not a log) that listens on 127.0.0.1 only. <paramref name="port"/> 0 lets the system pick;
     /// <c>null</c> leaves the listening address to the caller (an in-memory test server, say).
+    /// Settings files are read once and not watched: on macOS .NET begins a watch with <c>sync</c>, which writes out
+    /// every disk's pending data, so a backend started beside a large copy was minutes in starting. An argument
+    /// <c>--hostBuilder:reloadConfigOnChange=true</c> turns the watch on.
     /// </summary>
     public static WebApplicationBuilder CreateSlimBuilder(string[] args, int? port = 0)
     {
-        var builder = WebApplication.CreateSlimBuilder(args);
+        var builder = WebApplication.CreateSlimBuilder(["--hostBuilder:reloadConfigOnChange=false", .. args]);
         builder.Logging.ClearProviders();
         if (port is { } p) builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, p));
         return builder;

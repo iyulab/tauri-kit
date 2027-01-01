@@ -7,6 +7,11 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 
 ## [Unreleased]
 
+### Fixed
+- `TauriKit.Sidecar.Loopback.AspNetCore`: `LoopbackHost.CreateSlimBuilder` no longer watches `appsettings.json` for changes.
+  On macOS .NET begins a file watch with `sync`, which waits for every disk's pending data to be written, so a backend started
+  beside a large copy could take minutes to say it was ready. Pass `--hostBuilder:reloadConfigOnChange=true` to watch.
+
 ## [0.38.0] - 2026-12-30
 
 ### Added
