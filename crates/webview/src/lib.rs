@@ -87,6 +87,8 @@
 //!   screen, so an app whose web view is one part of the window can give it the rest.
 //! - **Keep the app's keys the app's.** [`keys::intercept`] sees each key press before the page does; a key the app
 //!   takes never reaches the page.
+//! - **Give a page the app's own recordings and pictures.** `media::answer` (feature `media`) is the body of a custom URI
+//!   scheme that hands out files the app registered, by an id and in ranges, never by a path.
 //! - **Decide what a page may ask the person for.** [`permission::guard`] hands the app each request for the camera, the
 //!   microphone and the rest before the web view prompts; [`permission::reset`] makes the web view ask again after a block.
 //!
@@ -124,6 +126,8 @@ pub mod failure;
 pub mod fullscreen;
 pub mod keys;
 pub mod lock;
+#[cfg(feature = "media")]
+pub mod media;
 pub mod pdf;
 pub mod permission;
 pub mod pick;

@@ -12,6 +12,10 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
   megabytes at a time — and hands it over as a `Received`, removed when dropped. Order, the length of a piece and of the
   whole, and how many arrive at once are held to `PieceLimits`; any refusal (`PieceError`) removes what had arrived, and the
   first file sweeps what an earlier process left. `received_name` makes the sender's suggested name safe to write.
+- `tauri-kit-webview` `media` (feature `media`): `media::answer(request, most, find)` is the body of a custom URI scheme that
+  gives a page some of the app's files — a recording to play, a picture — by `/<kind>/<id>`. `find` names the file; no path is
+  taken from the request. `Range` is honoured with a seek and a bounded read, and no answer is longer than `most`, so a
+  recording larger than memory plays and seeks.
 - `tauri-kit-webview` `permission` (Windows): `permission::guard(controller, decide)` hands the app each request a page makes for
   the camera, the microphone, a location and the rest, before WebView2 prompts; the app answers `Ask` (the prompt, remembered),
   `Refuse` or `Allow` (neither remembered). Without it WebView2 asks the person for whatever any page in the window wants.
