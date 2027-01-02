@@ -500,9 +500,11 @@ mod mac {
     /// The name of this module's script world. A world's globals belong to one document, so a mark
     /// left there says whether the document a script runs in is still the one from before.
     const WORLD: &str = "tauri-kit-pdf";
-    /// Points per inch — the unit of the print settings. WebKit itself lays a printed page out at 96
-    /// CSS pixels to the inch, so nothing is scaled here.
+    /// Points per inch — the unit of the print settings.
     const POINTS: f64 = 72.0;
+    /// WebKit lays a printed page out 1.25 CSS pixels to the point, 90 to the inch; printed at this scale a sheet takes
+    /// the 96 to the inch that CSS means and WebView2 prints.
+    const SCALE: f64 = 90.0 / 96.0;
     /// How long to wait before asking a page that is not there yet again.
     const ASK_AGAIN_SECONDS: f64 = 0.02;
 
@@ -753,9 +755,13 @@ mod mac {
         });
         info.setPaperSize(NSSize::new(width * POINTS, height * POINTS));
         info.setTopMargin(settings.margins.top * POINTS);
-        info.setRightMargin(settings.margins.right * POINTS);
+        // The lines are as long as the room between the margins whatever the scale, so the room is made longer by what
+        // the scale takes off: the content then ends at the margin asked for.
+        let room = width - settings.margins.left - settings.margins.right;
+        info.setRightMargin((settings.margins.right - (room / SCALE - room)) * POINTS);
         info.setBottomMargin(settings.margins.bottom * POINTS);
         info.setLeftMargin(settings.margins.left * POINTS);
+        info.setScalingFactor(SCALE);
         info.setHorizontallyCentered(false);
         info.setVerticallyCentered(false);
         info
