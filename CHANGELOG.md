@@ -7,6 +7,8 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 
 ## [Unreleased]
 
+## [0.39.0] - 2027-01-02
+
 ### Added
 - `tauri-kit-webview` `permission` (Windows): `permission::guard(controller, decide)` hands the app each request a page makes for
   the camera, the microphone, a location and the rest, before WebView2 prompts; the app answers `Ask` (the prompt, remembered),
@@ -1211,6 +1213,7 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 - `tauri-kit-sidecar`: bundled helper processes without a console window, stopped together with
   everything they start, with readiness waits that notice a crash.
 
+[0.39.0]: https://github.com/iyulab/tauri-kit/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/iyulab/tauri-kit/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/iyulab/tauri-kit/compare/v0.36.2...v0.37.0
 [0.36.2]: https://github.com/iyulab/tauri-kit/compare/v0.36.1...v0.36.2
