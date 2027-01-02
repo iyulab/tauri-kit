@@ -17,7 +17,7 @@ reasonable-looking commit at a time, until the crates served every caller badly.
 the failures are quiet, platform-specific, and found late:
 
 - **Files** — writes that survive a crash, renames that never replace, the brief refusals of virus
-  scanners and sync clients, the conflict copies sync clients leave
+  scanners and sync clients, the conflict copies sync clients leave, files a page sends over in pieces
 - **Folders changing underneath** — changes made by other programs, reported once and without the
   app's own writes
 - **Helper processes** — no console window, no orphans, a readiness wait that notices a crash, and
