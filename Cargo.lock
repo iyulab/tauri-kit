@@ -1643,6 +1643,7 @@ name = "tauri-kit-webview"
 version = "0.38.0"
 dependencies = [
  "block2",
+ "http",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
