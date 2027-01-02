@@ -15,8 +15,11 @@ categories = ["gui", "os"]
 # Forward the debugging port a test run asks for in a release build as well (`forwarded_browser_arguments`) — for a
 # packaged build made for probes or captures, never one shipped to people.
 automation = []
+# The app's files given to a page by an id, in ranges (`media`): the body of a custom URI scheme, in the `http` crate's types.
+media = ["dep:http"]
 
 [dependencies]
+http = { version = "1", optional = true }
 # DevTools answers (Windows) and script-world answers (macOS) of `pick` are JSON.
 serde_json = "1"
 

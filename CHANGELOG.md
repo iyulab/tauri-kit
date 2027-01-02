@@ -7,6 +7,20 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 
 ## [Unreleased]
 
+### Added
+- `tauri-kit-fs`: `Pieces` puts together a file that arrives in pieces — a recording a page holds and sends over a few
+  megabytes at a time — and hands it over as a `Received`, removed when dropped. Order, the length of a piece and of the
+  whole, and how many arrive at once are held to `PieceLimits`; any refusal (`PieceError`) removes what had arrived, and the
+  first file sweeps what an earlier process left. `received_name` makes the sender's suggested name safe to write.
+- `tauri-kit-webview` `media` (feature `media`): `media::answer(request, most, find)` is the body of a custom URI scheme that
+  gives a page some of the app's files — a recording to play, a picture — by `/<kind>/<id>`. `find` names the file; no path is
+  taken from the request. `Range` is honoured with a seek and a bounded read, and no answer is longer than `most`, so a
+  recording larger than memory plays and seeks.
+- `tauri-kit-state`: `claim_instance(name, folder)` keeps an app to one running copy per name. The first launch gets an
+  `Instance`; a later one is told to end, and the first hears of it in `Instance::wait` (on Windows with the right to bring its
+  window to the front). The hold ends with the process, however it ends; `Instance::release` gives it up for the copy an
+  update starts.
+
 ## [0.39.0] - 2027-01-02
 
 ### Added
