@@ -43,6 +43,9 @@
 //! macOS hands over the name typed in a save panel taken apart (`한` as `ㅎㅏㄴ`), which other systems then show in
 //! pieces; [`composed_name`] puts it together.
 //!
+//! [`Pieces`] puts together a file that arrives in pieces — bytes a page holds, sent over a few at a time — under a
+//! name that is safe to write and within limits, and removes it once whoever needed the file is done.
+//!
 //! [`Writer`] holds the options — staging directory, temp-file prefix, patience — for apps that
 //! write the same way from several places.
 //!
@@ -64,10 +67,12 @@ use tempfile::NamedTempFile;
 
 mod append;
 mod conflict;
+mod pieces;
 mod root;
 mod trash;
 pub use append::{append_line, append_line_within};
 pub use conflict::{conflict_copy_of, conflict_copy_of_on};
+pub use pieces::{received_name, PieceError, PieceLimits, Pieces, Received};
 pub use root::{is_outside, Root};
 pub use trash::has_trash;
 mod name;
