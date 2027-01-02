@@ -24,6 +24,8 @@
 //!   diagnostics crate takes this same type, so there is one id, not one per crate.
 //! - **A move when the app's identifier changes** — [`relocate`] carries the data directory from
 //!   where the old identifier kept it, once, without overwriting anything at the new place.
+//! - **One running copy** — [`claim_instance`] takes a name for the life of the process, and a second launch that finds it
+//!   taken tells the first instead of opening the same data twice.
 //!
 //! Where the state directories live is the app's choice; this crate names the one inside it:
 //!
@@ -38,12 +40,14 @@
 
 mod device;
 mod format;
+mod instance;
 mod key;
 mod outbox;
 mod settings;
 
 pub use device::{relocate, InstallId, Relocated, INSTALL_ID_FILE};
 pub use format::{set_aside, Format, Step, Versioned, FORMAT_FILE};
+pub use instance::{claim_instance, Instance, Launch};
 pub use key::folder_key;
 pub use outbox::Outbox;
 pub use settings::Settings;
