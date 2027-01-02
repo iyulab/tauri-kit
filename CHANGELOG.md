@@ -7,6 +7,14 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
 
 ## [Unreleased]
 
+### Added
+- `tauri-kit-webview` `permission` (Windows): `permission::guard(controller, decide)` hands the app each request a page makes for
+  the camera, the microphone, a location and the rest, before WebView2 prompts; the app answers `Ask` (the prompt, remembered),
+  `Refuse` or `Allow` (neither remembered). Without it WebView2 asks the person for whatever any page in the window wants.
+  `permission::reset(controller, kind, origin, done)` makes the web view ask again after the person blocked a page or dismissed
+  the prompt a few times, which an app has no settings page to undo; it grants nothing. Resetting clears the profile's browsing
+  history, where the dismissals are kept. `cargo run -p tauri-kit-webview --example permission` checks both on a web view.
+
 ### Fixed
 - `TauriKit.Sidecar.Loopback.AspNetCore`: `LoopbackHost.CreateSlimBuilder` no longer watches `appsettings.json` for changes.
   On macOS .NET begins a file watch with `sync`, which waits for every disk's pending data to be written, so a backend started

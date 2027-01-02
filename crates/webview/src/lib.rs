@@ -87,6 +87,8 @@
 //!   screen, so an app whose web view is one part of the window can give it the rest.
 //! - **Keep the app's keys the app's.** [`keys::intercept`] sees each key press before the page does; a key the app
 //!   takes never reaches the page.
+//! - **Decide what a page may ask the person for.** [`permission::guard`] hands the app each request for the camera, the
+//!   microphone and the rest before the web view prompts; [`permission::reset`] makes the web view ask again after a block.
 //!
 //! # Showing a page the app does not trust
 //!
@@ -106,6 +108,8 @@
 //! 5. **The app's keys and the person's pointing stay out of its reach**: [`keys::intercept`], [`pick`].
 //! 6. **It can fail alone.** [`failure::watch`] reports an ended render process (Windows) and [`failure::reload`]
 //!    brings it back; the app's own web view is not affected.
+//! 7. **It asks the person for nothing in the app's name.** [`permission::guard`] with [`permission::Answer::Refuse`]
+//!    for every request (Windows).
 //!
 //! What this does not stop: a page can still send data out without navigating (images, `fetch`, beacons, WebSocket,
 //! WebRTC). That is the response's Content-Security-Policy's to stop — see [`lock`].
@@ -121,6 +125,7 @@ pub mod fullscreen;
 pub mod keys;
 pub mod lock;
 pub mod pdf;
+pub mod permission;
 pub mod pick;
 pub mod popup;
 pub mod taskbar;
