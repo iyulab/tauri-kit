@@ -16,6 +16,10 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
   gives a page some of the app's files — a recording to play, a picture — by `/<kind>/<id>`. `find` names the file; no path is
   taken from the request. `Range` is honoured with a seek and a bounded read, and no answer is longer than `most`, so a
   recording larger than memory plays and seeks.
+- `tauri-kit-state`: `claim_instance(name, folder)` keeps an app to one running copy per name. The first launch gets an
+  `Instance`; a later one is told to end, and the first hears of it in `Instance::wait` (on Windows with the right to bring its
+  window to the front). The hold ends with the process, however it ends; `Instance::release` gives it up for the copy an
+  update starts.
 - `tauri-kit-webview` `permission` (Windows): `permission::guard(controller, decide)` hands the app each request a page makes for
   the camera, the microphone, a location and the rest, before WebView2 prompts; the app answers `Ask` (the prompt, remembered),
   `Refuse` or `Allow` (neither remembered). Without it WebView2 asks the person for whatever any page in the window wants.
