@@ -4,6 +4,9 @@
 //!
 //! With `--close-early` the window is closed right after the print starts, and the run checks that
 //! the outcome is `PdfError::Abandoned`, once: `... --example print_to_pdf -- --close-early`.
+//!
+//! With `--height <px>` the page is one block of that height, and the run says how many sheets it took: an A4 sheet
+//! with 0.4 in margins holds 1045 CSS pixels at 96 to the inch, so 1040 is one sheet and 1050 is two, on either system.
 
 #[cfg(windows)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -85,7 +88,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let (tx, rx) = mpsc::channel();
         print_to_pdf(
             &controller,
-            Source::Html(report()),
+            Source::Html(page()),
             &PdfSettings::a4(),
             &out,
             move |outcome| {
@@ -112,9 +115,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err(format!("{} is not a PDF", out.display()).into());
         }
         println!(
-            "wrote {} ({} bytes) in {} ms",
+            "wrote {} ({} bytes, {} sheets) in {} ms",
             out.display(),
             bytes.len(),
+            sheets(&bytes),
             started.elapsed().as_millis()
         );
     }
@@ -138,13 +142,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
 
-    let page = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(794.0, 1123.0));
+    let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(794.0, 1123.0));
     // Never shown: the report window is hidden, as an app's printing window is.
     // SAFETY: a window and a web view made and used on the main thread.
     let (window, web_view) = unsafe {
         let window = NSWindow::initWithContentRect_styleMask_backing_defer(
             NSWindow::alloc(mtm),
-            page,
+            frame,
             NSWindowStyleMask::Titled,
             NSBackingStoreType::Buffered,
             false,
@@ -152,7 +156,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         window.setReleasedWhenClosed(false);
         let web_view = WKWebView::initWithFrame_configuration(
             WKWebView::alloc(mtm),
-            page,
+            frame,
             &WKWebViewConfiguration::new(mtm),
         );
         window.setContentView(Some(&web_view));
@@ -163,7 +167,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let shown = out.clone();
     print_to_pdf(
         &web_view,
-        Source::Html(report()),
+        Source::Html(page()),
         &PdfSettings::a4(),
         &out,
         move |outcome| {
@@ -177,9 +181,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 _ => false,
             };
             println!(
-                "{outcome:?} in {ms} ms, main thread: {on_main}, {} ({} bytes)",
+                "{outcome:?} in {ms} ms, main thread: {on_main}, {} ({} bytes, {} sheets)",
                 shown.display(),
-                written.len()
+                written.len(),
+                sheets(&written)
             );
             std::process::exit(if ok { 0 } else { 1 });
         },
@@ -213,13 +218,40 @@ fn listed(file: &std::path::Path) -> bool {
 
 #[cfg(any(windows, target_os = "macos"))]
 fn out_file() -> std::path::PathBuf {
-    let out = std::env::args_os()
-        .skip(1)
-        .find(|a| a != "--close-early")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("print_to_pdf-example.pdf"));
+    let mut args = std::env::args_os().skip(1);
+    let mut out = None;
+    while let Some(arg) = args.next() {
+        if arg == "--height" {
+            args.next();
+        } else if arg != "--close-early" && out.is_none() {
+            out = Some(std::path::PathBuf::from(arg));
+        }
+    }
+    let out = out.unwrap_or_else(|| std::env::temp_dir().join("print_to_pdf-example.pdf"));
     let _ = std::fs::remove_file(&out);
     out
+}
+
+/// What is printed: the report, or the one block `--height` asks for.
+#[cfg(any(windows, target_os = "macos"))]
+fn page() -> String {
+    let height = std::env::args()
+        .skip_while(|a| a != "--height")
+        .nth(1)
+        .and_then(|px| px.parse::<u32>().ok());
+    match height {
+        Some(px) => format!(
+            "<!doctype html><meta charset=\"utf-8\"><style>body{{margin:0}}div{{height:{px}px;background:#e8f0fe}}</style><div></div>"
+        ),
+        None => report(),
+    }
+}
+
+/// How many sheets a PDF has, counted by its page objects, which both systems write in the clear.
+#[cfg(any(windows, target_os = "macos"))]
+fn sheets(pdf: &[u8]) -> usize {
+    let text = String::from_utf8_lossy(pdf).replace("/Type/", "/Type /");
+    text.matches("/Type /Page").count() - text.matches("/Type /Pages").count()
 }
 
 /// A report with what printing has to survive: a `#` colour (a data URL would end the document

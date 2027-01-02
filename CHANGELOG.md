@@ -16,6 +16,9 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (whil
   history, where the dismissals are kept. `cargo run -p tauri-kit-webview --example permission` checks both on a web view.
 
 ### Fixed
+- `tauri-kit-webview` `pdf::print_to_pdf` on macOS lays a page out at 96 CSS pixels to the inch, as it does on Windows; it was 90,
+  so everything came out 6.7% larger and pages broke earlier. An app that counted with 90 to place something on each page of a
+  macOS PDF now counts with 96. `--example print_to_pdf -- --height <px>` says how many sheets a block of that height takes.
 - `TauriKit.Sidecar.Loopback.AspNetCore`: `LoopbackHost.CreateSlimBuilder` no longer watches `appsettings.json` for changes.
   On macOS .NET begins a file watch with `sync`, which waits for every disk's pending data to be written, so a backend started
   beside a large copy could take minutes to say it was ready. Pass `--hostBuilder:reloadConfigOnChange=true` to watch.
